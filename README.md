@@ -9,7 +9,7 @@
 [![npm version](https://img.shields.io/npm/v/self-evolving-workflow?color=cb3837&logo=npm)](https://www.npmjs.com/package/self-evolving-workflow)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.16.0-339933?logo=node.js&logoColor=white)](package.json)
 [![Hosts](https://img.shields.io/badge/Hosts-Codex%20%C2%B7%20Claude%20%C2%B7%20Antigravity-111827)](docs/install.md)
-[![Changelog](https://img.shields.io/badge/Changelog-v0.9.2-2563eb)](CHANGELOG.md)
+[![Changelog](https://img.shields.io/badge/Changelog-v0.10.0-2563eb)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [快速开始](#快速开始) · [核心能力](#核心能力) · [工作流 Skills](#工作流-skills) · [安装与升级](docs/install.md) · [更新日志](CHANGELOG.md)
@@ -23,7 +23,7 @@
 | 维度 | 设计机制 |
 | --- | --- |
 | **可恢复编排** | 每个 `Run` 固定绑定 Git Commit、Skill 目录校验和与产物契约，支持 CAS 并发控制、断点续跑与目标闭环。 |
-| **三合一上下文底座** | 将本地代码图谱（`.codegraph/`）、受治 Markdown Wiki（`wiki/entries/`）与工作记忆（`.evolve/`）合流检索，每次读取生成 `knowledge-reads.json` 审计回执。 |
+| **三合一上下文底座** | 将本地代码图谱（`.codegraph/`）、受治 Markdown Wiki（`wiki/entries/`）与工作记忆（`.evolve/`）合流检索，每次读取生成 `knowledge-reads.json` 审计回执，并记录查询热点、冲突生命周期、替换血缘与增量导出同步状态（`.evolve/telemetry.db`）。 |
 | **多宿主开箱即用** | 统一支持 **Codex CLI**、**Claude Code** 与 **Antigravity**；项目级默认采用 `.agents/skills/`，并支持 `.evolve/` 团队隔离软链与三平台原生插件。 |
 | **证据驱动自进化** | 会话收尾自动采集执行信号与记忆候选，经 `skill draft` → 沙盒 `skill replay` 对比验证后再 `skill apply` 或 `rollback`。 |
 
@@ -86,12 +86,13 @@ evolve search "回归测试" --mode context --session quickstart
 | --- | --- |
 | [ew-orchestrate](skills/ew-orchestrate/SKILL.md) | 串行编排初始化、规划、执行、验证与评审；轻量单步任务自动走内置 `ew-companion`。 |
 | [ew-knowledge](skills/ew-knowledge/SKILL.md) | 统一承担 Knowledge Gate 检索、工作记忆同步、收尾沉淀、候选审查与 Wiki 发布/迁移。 |
+| [ew-knowledge-curate](skills/ew-knowledge-curate/SKILL.md) | 基于查询热点、零命中缺口、冲突台账与替换血缘执行知识整理，并支持 Notion、Markdown、JSON IR 及自定义插件增量导出。 |
 | [ew-odyssey](skills/ew-odyssey/SKILL.md) | 独立多轮迭代排查（`debug`）、质量/架构深化（`improve`/`arch`）、多维评审（`review`）与安全/UI 审计。 |
 | [ew-swarm](skills/ew-swarm/SKILL.md) | 对复杂或竞争性方案派出多路探索者并行实验、独立评分筛选与收敛。 |
-| [ew-prototype](skills/ew-prototype/SKILL.md) | 围绕逻辑状态或界面方案快速构建隔离一次性原型，定稿后再合入生产代码。 |
+| [ew-prototype](skills/ew-prototype/SKILL.md) | 双轨原型工作流（`session-mode: run`）：架构选型与量化评估（`arch`）及前端风格/交互原型（`frontend`），随包内置离线 UI/架构数据集与 Node 工具并输出 `DESIGN.md` / ADR 契约。 |
 | [ew-skill-design](skills/ew-skill-design/SKILL.md) | 设计或迁移 Skill 包，定义输入/输出契约并校验结构完整性。 |
 | [workflow-evolve](skills/workflow-evolve/SKILL.md) | 基于执行日志与记忆提取 Skill 改进草案，经沙盒回放对比后再应用或回滚。 |
-| [ew-impeccable](skills/ew-impeccable/SKILL.md) | Web 与原生移动界面的方向制定、设计评审、质量审计与细节打磨。 |
+| [ew-impeccable](skills/ew-impeccable/SKILL.md) | 继承原型批准的 `DESIGN.md` / `PRODUCT.md`，负责 Web 与原生移动界面的结构对齐、质量审计、细节打磨与收尾文档化。 |
 
 ### Impeccable 界面设计引擎
 
@@ -114,13 +115,20 @@ evolve skill workflows show ew-impeccable
   evolve code trace "<from-id>" "<to-id>"
   ```
 - **会话与运行恢复**：`evolve session list`、`evolve session get --session <id>`、`evolve run get <run-id> --session <id>`、`evolve run read artifact <run-id> <alias> --session <id>`。
+- **知识遥测、整理与可扩展导出**（详见 [知识遥测与可扩展导出指南](docs/knowledge-telemetry-export.md)）：
+  ```sh
+  evolve kb analytics --since 30d --format compact                # 查询热点、零命中缺口与待晋升记忆
+  evolve kb conflicts --status unresolved                         # 查看未决冲突台账
+  evolve kb lineage <id>                                          # 查看替换/合并/晋升血缘链
+  evolve kb export --target notion --database-id <id> --dry-run   # 预演 Notion 增量导出（支持 markdown / json / 自定义插件）
+  ```
 - **多宿主同步与进化**：`evolve kb config --host all` / `evolve kb sync --host all` 采集 Codex、Claude Code 与 Antigravity 历史记录，再通过 `kb harvest` → `skill draft` → `skill replay` → `skill apply` 完成迭代。
 
 ---
 
 ## 文档与开发
 
-- **指南与参考**：[安装与升级](docs/install.md) · [Session 与 Run 控制循环](skills/ew-orchestrate/references/orchestrator-run-loop.md) · [知识路由与治理](skills/ew-knowledge/references/knowledge-route.md) · [更新日志](CHANGELOG.md)
+- **指南与参考**：[安装与升级](docs/install.md) · [知识遥测与可扩展导出](docs/knowledge-telemetry-export.md) · [Session 与 Run 控制循环](skills/ew-orchestrate/references/orchestrator-run-loop.md) · [知识路由与治理](skills/ew-knowledge/references/knowledge-route.md) · [更新日志](CHANGELOG.md)
 - **从 Maestro Flow 迁移**：`evolve kb import --knowhow-only` 预览旧版知识，确认后追加 `--apply` 导入 Wiki；支持 `--root <target>` 与 `--repository "<UUID>"`。
 - **源码构建与验证**：
   ```sh

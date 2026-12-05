@@ -1,6 +1,6 @@
 {
   "name": "self-evolving-workflow",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Self-Evolving Workflow: Session/Run orchestration, local code graph, Markdown wiki, episodic memory, and skill evolution.",
   "author": {
     "name": "catlog22"
@@ -16,6 +16,7 @@
     "skills"
   ],
   "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Self-Evolving Workflow",
     "shortDescription": "Self-evolving agent workflow",

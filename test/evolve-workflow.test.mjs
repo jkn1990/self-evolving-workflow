@@ -105,12 +105,13 @@ test('Public CLI removes obsolete entry points and exposes the unified command f
 });
 
 test('All shipped step and mode contracts resolve in the installed Git packages', () => {
-  const f = fixture('evolve-runtime-contracts-', ['ew-impeccable']);
+  const f = fixture('evolve-runtime-contracts-', ['ew-impeccable', 'ew-prototype']);
   try {
     const names = f.evolve('skill').map(item => item.command);
-    assert.equal(names.length, 25);
-    assert.equal(names.filter(name => name.startsWith('ew-')).length, 25);
+    assert.equal(names.length, 26);
+    assert.equal(names.filter(name => name.startsWith('ew-')).length, 26);
     assert.ok(names.includes('ew-odyssey-arch'));
+    assert.ok(names.includes('ew-prototype'));
     const batch = f.evolve('skill', 'validate', '--all');
     assert.equal(batch.failed, 0);
     const byCommand = new Map(batch.results.map(entry => [entry.command, entry]));
@@ -1203,6 +1204,248 @@ test('evolve skill link tracks hardlinks, detects detached copies after atomic s
     const conflictRun = f.runCli(['skill', 'link', '--host', 'claude', '--agent-fallback', 'hardlink', '--root', f.root]);
     assert.equal(conflictRun.entries.find(e => e.link_path === '.claude/agents/workflow-executor.md')?.status, 'conflict');
     assert.equal(readFileSync(destAgent, 'utf8'), '# User local modification\n');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('evolve update refreshes managed links across secondary worktrees and upgrades installed link hooks', () => {
+  const f = bareGitRepo('evolve-update-multi-wt-');
+  let wtPath;
+  try {
+    f.runCli(['skill', 'install', '--scope', 'project', '--host', 'evolve', '--yes', '--root', f.root]);
+    f.git('add', '.evolve/skills', '.evolve/agents', 'AGENTS.md');
+    f.git('commit', '-qm', 'Initial isolated evolve install');
+
+    f.runCli(['skill', 'link', '--host', 'claude', '--agent-fallback', 'hardlink', '--install-hook', '--root', f.root]);
+    const manager = new WorktreeManager();
+    const wt = manager.create(f.root, { name: 'wt-update-sync' });
+    wtPath = wt.path;
+
+    // Simulate a detached hardlink in secondary worktree + stale managed hook block
+    const wtSrcAgent = join(wtPath, '.evolve', 'agents', 'workflow-executor.md');
+    const wtDestAgent = join(wtPath, '.claude', 'agents', 'workflow-executor.md');
+    const tmpWt = join(wtPath, '.evolve', 'agents', '.workflow-executor.wt.tmp');
+    writeFileSync(tmpWt, readFileSync(wtSrcAgent, 'utf8') + '\n<!-- wt-updated -->\n', 'utf8');
+    renameSync(tmpWt, wtSrcAgent);
+    assert.notEqual(
+      lstatSync(wtDestAgent, { bigint: true }).ino,
+      lstatSync(wtSrcAgent, { bigint: true }).ino,
+    );
+
+    const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: f.root, encoding: 'utf8' }).trim();
+    const postMergePath = join(f.root, commonDir, 'hooks', 'post-merge');
+    writeFileSync(postMergePath, '#!/bin/sh\n\n# evolve:local-links:start\necho outdated-hook\n# evolve:local-links:end\n', 'utf8');
+
+    const updated = f.runCli(['update', '--scope', 'project', '--root', f.root]);
+    assert.ok(updated.links);
+    assert.equal(updated.links.worktrees?.length, 1);
+    assert.equal(
+      lstatSync(wtDestAgent, { bigint: true }).ino,
+      lstatSync(wtSrcAgent, { bigint: true }).ino,
+    );
+    assert.match(readFileSync(postMergePath, 'utf8'), /evolve skill link --if-configured/);
+    assert.doesNotMatch(readFileSync(postMergePath, 'utf8'), /outdated-hook/);
+
+    manager.remove(wtPath, { force: true, deleteBranch: true, repoRoot: f.root });
+    wtPath = undefined;
+  } finally {
+    if (wtPath && existsSync(wtPath)) {
+      try {
+        new WorktreeManager().remove(wtPath, { force: true, deleteBranch: true, repoRoot: f.root });
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    f.cleanup();
+  }
+});
+
+test('ew-prototype dual-track workflows, offline Node engines, and pruned ew-impeccable handoff operate end-to-end', () => {
+  const f = fixture('evolve-prototype-dual-', ['ew-impeccable', 'ew-prototype']);
+  try {
+    const cli = join(process.cwd(), 'dist', 'workflow-cli.js');
+    const archDoc = execFileSync(process.execPath, [cli, 'skill', 'workflows', 'show', 'ew-prototype-arch'], {
+      cwd: f.root,
+      encoding: 'utf8',
+    });
+    const feDoc = execFileSync(process.execPath, [cli, 'skill', 'workflows', 'show', 'ew-prototype-frontend'], {
+      cwd: f.root,
+      encoding: 'utf8',
+    });
+    assert.match(archDoc, /Architecture Prototype/);
+    assert.match(feDoc, /Frontend Prototype/);
+
+    const opened = f.open('proto-dual', 'ew-prototype');
+    const run = f.next('proto-dual', opened.orchestration_revision);
+    assert.equal(run.skill_ref.skill_id, 'ew-prototype');
+    assert.equal(run.skill_ref.package_path, '.agents/skills/ew-prototype');
+    readBound(f, 'proto-dual', run);
+
+    const archPlaybook = f.evolve('run', 'read', 'skill', run.run_id, 'playbooks/architecture.md', '--session', 'proto-dual', '--from', 'SKILL.md');
+    const fePlaybook = f.evolve('run', 'read', 'skill', run.run_id, 'playbooks/frontend.md', '--session', 'proto-dual', '--from', 'SKILL.md');
+    assert.match(archPlaybook.markdown, /stack-eval\.mjs/);
+    assert.match(fePlaybook.markdown, /ui-search\.mjs/);
+
+    const protoScripts = join(f.root, '.agents', 'skills', 'ew-prototype', 'scripts');
+    const uiSearch = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'ui-search.mjs'), 'developer analytics', '--stack', 'html-tailwind', '--design-system', '--json',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.ok(uiSearch.design_system?.colors?.primary);
+    assert.ok(uiSearch.design_system?.stack_guidelines?.length > 0);
+
+    const stackEval = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'stack-eval.mjs'), 'compare', '--domain', 'desktop', '--weights', 'performance=30,developer_experience=25', '--json',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.ok(stackEval.recommendation?.winner);
+    assert.ok(Array.isArray(stackEval.ranking) && stackEval.ranking.length >= 3);
+
+    const archScan = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'arch-scan.mjs'), '--dir', f.root, '--format', 'json',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.equal(archScan.schema_version, 'arch-scan/1.0');
+
+    const previewPath = join(f.root, 'preview.html');
+    execFileSync(process.execPath, [
+      join(protoScripts, 'proto-preview.mjs'), 'developer dashboard', '--brand', 'linear.app', '--out', previewPath,
+    ], { cwd: f.root, encoding: 'utf8' });
+    assert.match(readFileSync(previewPath, 'utf8'), /<!doctype html>/i);
+
+    const bomArchPath = join(f.root, 'arch-bom.json');
+    writeFileSync(bomArchPath, '\uFEFF' + JSON.stringify({
+      decision: 'Modular Desktop Core',
+      chosen_stack: 'Tauri + Rust',
+      alternatives: ['Electron'],
+      tradeoffs: ['FFI boundary isolation'],
+      fitness_checks: ['Run arch-scan.mjs cleanly'],
+    }), 'utf8');
+
+    const commitRes = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'proto-commit.mjs'),
+      '--root', f.root,
+      '--mode', 'fullstack',
+      '--brand', 'linear.app',
+      '--stack', 'html-tailwind',
+      '--arch-json', bomArchPath,
+      '--project-name', 'Test Workbench',
+      '--out-json', join(run.run_dir, 'outputs', 'prototype-decision.json'),
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.ok(commitRes.written.includes('DESIGN.md'));
+    assert.ok(commitRes.written.some(p => p.startsWith('docs/adr/ADR-')));
+    assert.equal(commitRes.frontend?.reference_brand, 'linear.app');
+    assert.equal(commitRes.frontend?.color_mode, 'dark');
+    assert.equal(commitRes.architecture?.chosen_stack, 'Tauri + Rust');
+    assert.ok(commitRes.architecture?.architecture_template_evidence?.length > 0);
+    assert.ok(existsSync(join(f.root, 'DESIGN.md')));
+    assert.ok(existsSync(join(f.root, 'PRODUCT.md')));
+    assert.ok(existsSync(join(f.root, '.impeccable', 'design.json')));
+    assert.ok(existsSync(join(f.root, 'design-ref', 'MASTER.md')));
+    assert.ok(existsSync(join(f.root, 'design-ref', 'tokens.css')));
+    assert.ok(existsSync(join(f.root, 'architecture-decision.json')));
+    assert.ok(existsSync(join(run.run_dir, 'outputs', 'prototype-decision.json')));
+    const designMd = readFileSync(join(f.root, 'DESIGN.md'), 'utf8');
+    assert.match(designMd, /source:\s*"ew-prototype"/);
+    assert.match(designMd, /colorMode:\s*"dark"/);
+    assert.doesNotMatch(designMd, /^world:/m);
+    const impDesign = JSON.parse(readFileSync(join(f.root, '.impeccable', 'design.json'), 'utf8'));
+    assert.equal(impDesign.schemaVersion, 2);
+    assert.equal(impDesign.source, 'ew-prototype');
+
+    assert.throws(() => {
+      execFileSync(process.execPath, [
+        join(protoScripts, 'ui-search.mjs'), 'saas', '--design-system', '--brand', 'nonexistent-xyz', '--json',
+      ], { cwd: f.root, encoding: 'utf8' });
+    }, /Brand DESIGN\.md not found/);
+
+    assert.throws(() => {
+      execFileSync(process.execPath, [
+        join(protoScripts, 'proto-commit.mjs'), '--root', f.root, '--mode', 'frontend', '--brand', 'nonexistent-xyz',
+      ], { cwd: f.root, encoding: 'utf8' });
+    }, /Brand DESIGN\.md not found/);
+
+    const tokenPass = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'validate-tokens.cjs'), '--dir', join(f.root, 'design-ref'), '--json',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.equal(tokenPass.violations.length, 0);
+
+    const badCssPath = join(f.root, 'bad-hardcoded.css');
+    writeFileSync(badCssPath, '.btn { color: #123456; padding: 24px; }\n', 'utf8');
+    assert.throws(() => {
+      execFileSync(process.execPath, [join(protoScripts, 'validate-tokens.cjs'), '--dir', f.root, '--json'], {
+        cwd: f.root,
+        encoding: 'utf8',
+      });
+    }, err => err.status === 2 && JSON.parse(err.stdout || '{}').violations?.length >= 2);
+
+    const impScript = join(f.root, '.agents', 'skills', 'ew-impeccable', 'scripts', 'impeccable.mjs');
+    for (const removedVerb of ['concept-seed', 'world', 'build-phase', 'generate-image']) {
+      assert.throws(() => {
+        execFileSync(process.execPath, [impScript, removedVerb], {
+          cwd: f.root,
+          encoding: 'utf8',
+          env: { ...process.env, IMPECCABLE_BIN: join(f.root, 'missing-impeccable-bin') },
+        });
+      }, err => err.status === 2 && /ew-prototype/.test(err.stderr || ''));
+    }
+
+    // Round 2/3 regressions: partial --arch-json + CLI overrides, custom stack-eval domain tie & overflow, RTL preview
+    const partialArchPath = join(f.root, 'partial-arch.json');
+    writeFileSync(partialArchPath, JSON.stringify({ alternatives: [{ name: 'Electron', reason: 'Larger footprint' }] }), 'utf8');
+    const partialCommit = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'proto-commit.mjs'),
+      '--root', f.root,
+      '--mode', 'arch',
+      '--arch-json', partialArchPath,
+      '--adr-title', 'Use Tauri v2 Shell',
+      '--stack', 'Tauri + Rust',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.equal(partialCommit.architecture?.chosen_stack, 'Tauri + Rust');
+    const adr2Text = readFileSync(join(f.root, partialCommit.architecture.adr_path), 'utf8');
+    assert.match(adr2Text, /# ADR-002: Use Tauri v2 Shell/);
+    assert.doesNotMatch(adr2Text, /undefined|Selected Stack \/ Topology: N\/A/);
+
+    const customTiePath = join(f.root, 'custom-tie.json');
+    writeFileSync(customTiePath, '\uFEFF' + JSON.stringify({
+      domain: 'custom-tie',
+      candidates: [
+        { name: 'OptionA', scores: { performance: 80, scalability: 80, developer_experience: 80, ecosystem: 80, maintenance_cost: 80, security: 80, learning_curve: 80, enterprise_readiness: 80 } },
+        { name: 'OptionB', scores: { performance: 80, scalability: 80, developer_experience: 80, ecosystem: 80, maintenance_cost: 80, security: 80, learning_curve: 80, enterprise_readiness: 80 } },
+      ],
+    }), 'utf8');
+    const tieEval = JSON.parse(execFileSync(process.execPath, [
+      join(protoScripts, 'stack-eval.mjs'), 'compare', '--input', customTiePath, '--json',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    assert.equal(tieEval.domain, 'custom-tie');
+    assert.equal(tieEval.recommendation?.lead_margin, 0);
+    assert.throws(() => {
+      execFileSync(process.execPath, [
+        join(protoScripts, 'stack-eval.mjs'), 'tco', '--tech', 'Node', '--team-size', '4', '--years', '5000', '--json',
+      ], { cwd: f.root, encoding: 'utf8' });
+    }, /Invalid years/);
+
+    const rtlPreviewPath = join(f.root, 'rtl-preview.html');
+    execFileSync(process.execPath, [
+      join(protoScripts, 'proto-preview.mjs'), 'arabic fintech workspace', '--rtl', 'full', '--preset', 'agentic', '--dark', '--out', rtlPreviewPath,
+    ], { cwd: f.root, encoding: 'utf8' });
+    const rtlHtml = readFileSync(rtlPreviewPath, 'utf8');
+    assert.match(rtlHtml, /<html lang="ar" dir="rtl">/);
+
+    const sealed = f.finish('proto-dual', run, 'Prototype decided cleanly',
+      run.gates.exit.flatMap(g => ['--gate', g]), run.orchestration_revision);
+    assert.equal(sealed.status, 'sealed');
+    assert.ok(sealed.artifact_publication.aliases['current-prototype']);
+
+    const addedAnl = f.evolve('session', 'step', 'add', ...f.fence('proto-dual', sealed.orchestration_revision),
+      '--step-id', 'anl-after-proto', '--command', 'ew-analyze');
+    const anlRun = f.next('proto-dual', addedAnl.orchestration_revision);
+    assert.ok(anlRun.upstream_aliases['current-prototype']);
+    const upstreamProto = JSON.parse(execFileSync(process.execPath, [
+      cli, 'run', 'read', 'artifact', anlRun.run_id, 'current-prototype', '--session', 'proto-dual',
+    ], { cwd: f.root, encoding: 'utf8' }));
+    const upstreamProtoBody = JSON.parse(upstreamProto.content);
+    assert.equal(upstreamProtoBody.architecture?.chosen_stack, 'Tauri + Rust');
+    assert.ok(upstreamProtoBody.architecture?.architecture_template_evidence?.length > 0);
+    assert.equal(upstreamProtoBody.frontend?.reference_brand, 'linear.app');
   } finally {
     f.cleanup();
   }

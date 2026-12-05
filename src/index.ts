@@ -51,7 +51,7 @@ export {
   type SearchOptions,
   type SearchResults,
 } from './search.js';
-export { createSearchServer } from './http.js';
+export { createPanelServer, createSearchServer } from './http.js';
 export {
   KNOWLEDGE_READS_VERSION,
   KnowledgeReads,
@@ -99,7 +99,50 @@ export {
   type KnowledgeLintReport,
   type LintSeverity,
 } from './knowledge-lint.js';
-export { InputError, NotFoundError } from './common.js';
+export {
+  computeKnowledgeAnalytics,
+  getKnowledgeLineage,
+  listConflicts,
+  listLineageEdges,
+  readItemTelemetryMap,
+  readSyncStateMap,
+  recordLineageEdge,
+  recordQueryAndHits,
+  recordUsageEvent,
+  renderKbAnalyticsCompact,
+  resolveConflictById,
+  resolveConflictsForTargets,
+  syncLintConflicts,
+  telemetryDbPath,
+  upsertConflict,
+  upsertSyncState,
+  type ConflictRecord,
+  type ConflictStatus,
+  type ExportSyncStateRecord,
+  type ItemTelemetrySummary,
+  type KnowledgeAnalyticsReport,
+  type LineageRecord,
+  type LineageRelation,
+} from './knowledge-telemetry.js';
+export {
+  KNOWLEDGE_EXPORT_IR_VERSION,
+  KNOWLEDGE_EXPORT_REPORT_VERSION,
+  buildKnowledgeExportBundle,
+  discoverExporterAdapters,
+  jsonExporterAdapter,
+  markdownExporterAdapter,
+  markdownToNotionBlocks,
+  notionExporterAdapter,
+  runKnowledgeExport,
+  type ExportEntryAction,
+  type ExportKnowledgeEntry,
+  type ExportKnowledgeUsage,
+  type ExportRunReport,
+  type KnowledgeExportBundle,
+  type KnowledgeExportContext,
+  type KnowledgeExporterAdapter,
+} from './knowledge-export.js';
+export { InputError, NotFoundError, writeJsonAtomic, writeTextAtomic } from './common.js';
 export {
   listAgentHistory, searchAgentHistory, showAgentHistory,
   type HistoryEntry, type HistoryEntryKind, type HistoryEntryRole, type HistorySearchHit, type HistorySessionSummary,

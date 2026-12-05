@@ -49,6 +49,11 @@ const VALID_PIN_COMMANDS = new Set([
   'hooks', 'doctor', 'foundations', 'teach',
 ]);
 const DEPRECATED_PIN_COMMANDS = new Set(['craft']);
+const REMOVED_DIRECTION_VERBS = new Set([
+  'world', 'concept-seed', 'serve-question', 'build-phase',
+  'comp-spec', 'comp-diff', 'font-match', 'generate-image',
+  'embed-prompt', 'component-review',
+]);
 
 const PIN_MARKER = '<!-- impeccable-pinned-skill -->';
 const OPENCODE_PIN_MARKER = '<!-- impeccable-pinned-command -->';
@@ -759,6 +764,17 @@ function handlePinVerb(binPath, env, args) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  const env = buildChildEnv();
+  const [verb, ...rest] = args;
+
+  if (verb && REMOVED_DIRECTION_VERBS.has(verb)) {
+    process.stderr.write(
+      `impeccable: '${verb}' was removed from ew-impeccable. Use ew-prototype (frontend track) for style selection, multi-variant prototyping, and DESIGN.md/MASTER.md creation.\n`,
+    );
+    process.exit(2);
+  }
+
   let binPath;
   try {
     binPath = await resolveBinary();
@@ -770,10 +786,6 @@ async function main() {
     process.stderr.write(`impeccable: no engine binary found for ${TARGET} (expected engine ${VERSION}). Set IMPECCABLE_BIN or ensure network access.\n`);
     process.exit(127);
   }
-
-  const args = process.argv.slice(2);
-  const env = buildChildEnv();
-  const [verb, ...rest] = args;
 
   if (verb === 'hooks' || verb === 'hook-admin') {
     process.exit(handleHooksVerb(binPath, env, rest));

@@ -10,10 +10,13 @@ import {
 } from './agents.js';
 import {
   copyDirectoryAtomicContent,
+  detectLocalSkillEvolution,
   directorySha256,
   listChangedFiles,
+  loadAppliedReplayFiles,
   readManifest,
   readManifestWithError,
+  skillHasAppliedReplay,
   skillVersion,
   stageAndSyncDirectory,
   updateSkillRecord,
@@ -60,6 +63,7 @@ import {
   type InstalledSkillRecord,
   type ProjectInstallHost,
   type SkillInstallStatus,
+  type SkillRecordSource,
   type UpdateOptions,
 } from './targets.js';
 
@@ -69,6 +73,7 @@ function installSkillsToTarget(
   projectRoot: string,
   requested: string[],
   options: InstallSkillsOptions = {},
+  appliedReplayFiles?: ReadonlySet<string>,
 ) {
   const shipped = shippedSkills();
   const skills = selectSkills(shipped, requested);
@@ -89,7 +94,9 @@ function installSkillsToTarget(
           installed: [] as string[],
           upgraded: [] as string[],
           kept: agentNames,
+          preserved: [] as string[],
           pruned: [] as string[],
+          warnings: [] as string[],
           records: existingRecord?.agents ?? {},
         }
       : installAgentsToTarget(
@@ -106,13 +113,16 @@ function installSkillsToTarget(
       installed: [] as string[],
       upgraded: [] as string[],
       kept: [...skills],
+      preserved: [] as string[],
       pruned: [] as string[],
+      warnings: agentInstall.warnings,
       agents_dir: agentInstall.agents_dir,
       agents: {
         names: agentInstall.agents,
         installed: agentInstall.installed,
         upgraded: agentInstall.upgraded,
         kept: agentInstall.kept,
+        preserved: agentInstall.preserved,
         pruned: agentInstall.pruned,
       },
       manifest_path: filePath,
@@ -123,10 +133,13 @@ function installSkillsToTarget(
   mkdirSync(skillsDir, { recursive: true });
 
   const skillRecords: Record<string, InstalledSkillRecord> = { ...(existingRecord?.skills ?? {}) };
+  const replayFiles = appliedReplayFiles ?? (scope === 'project' ? loadAppliedReplayFiles(projectRoot) : new Set<string>());
 
   const installed: string[] = [];
   const upgraded: string[] = [];
   const kept: string[] = [];
+  const preserved: string[] = [];
+  const warnings: string[] = [];
 
   for (const name of skills) {
     const dest = join(skillsDir, name);
@@ -147,7 +160,17 @@ function installSkillsToTarget(
     const exists = Boolean(destInfo);
     const currentDiskHash = destInfo?.isDirectory() ? directorySha256(dest) : undefined;
     const isSameContent = Boolean(currentDiskHash && currentDiskHash === bundleHash);
-    const shouldReplace = exists && (options.force || (options.upgrade && !isSameContent));
+    const localEvolutionReason = exists && !isSameContent && currentDiskHash
+      ? detectLocalSkillEvolution({
+          dest,
+          sourceDir,
+          bundleHash,
+          diskHash: currentDiskHash,
+          tracked: skillRecords[name],
+          hasAppliedReplay: scope === 'project' && skillHasAppliedReplay(dest, projectRoot, replayFiles),
+        })
+      : undefined;
+    const shouldReplace = exists && (options.force || (options.upgrade && !isSameContent && !localEvolutionReason));
 
     if (!exists || shouldReplace) {
       stageAndSyncDirectory({
@@ -160,11 +183,14 @@ function installSkillsToTarget(
       });
       if (exists) upgraded.push(name);
       else installed.push(name);
-      updateSkillRecord(skillRecords, name, bundleVer, bundleHash, now);
+      updateSkillRecord(skillRecords, name, bundleVer, bundleHash, now, 'bundle');
     } else {
       kept.push(name);
-      // 补录历史未建档的已存在 Skill，便于后续状态检查与升级识别。
-      if (!skillRecords[name]) {
+      if (exists && !options.force && options.upgrade && localEvolutionReason) {
+        preserved.push(name);
+        warnings.push(`Preserved locally evolved Skill '${name}' (${localEvolutionReason}); pass --force to overwrite with bundle.`);
+      } else if (!skillRecords[name]) {
+        // 补录历史未建档的已存在 Skill，便于后续状态检查与升级识别。
         updateSkillRecord(skillRecords, name, skillVersion(dest), currentDiskHash!, now);
       }
     }
@@ -174,7 +200,9 @@ function installSkillsToTarget(
   if (options.prune) {
     const shippedSet = new Set(shipped);
     const candidates = new Set([
-      ...Object.keys(skillRecords).filter(name => !shippedSet.has(name)),
+      ...Object.keys(skillRecords).filter(
+        name => !shippedSet.has(name) && skillRecords[name]?.source !== 'project_sync',
+      ),
       ...retiredShippedSkills,
     ]);
     validateInstallDirectory(target.installBase, skillsDir, 'Skills');
@@ -211,6 +239,7 @@ function installSkillsToTarget(
     scope,
     projectRoot,
   );
+  warnings.push(...agentInstall.warnings);
 
   if (
     !linkedOnlyTarget
@@ -237,13 +266,16 @@ function installSkillsToTarget(
     installed,
     upgraded,
     kept,
+    preserved,
     pruned,
+    warnings,
     agents_dir: agentInstall.agents_dir,
     agents: {
       names: agentInstall.agents,
       installed: agentInstall.installed,
       upgraded: agentInstall.upgraded,
       kept: agentInstall.kept,
+      preserved: agentInstall.preserved,
       pruned: agentInstall.pruned,
     },
     manifest_path: filePath,
@@ -287,12 +319,15 @@ export function installSkills(root: string, requested: string[], hostArg?: strin
     const result = installSkillsToTarget(target, 'project', root, requested, options);
     return { host: target.host, skills_dir: target.skillsDir, ...result };
   });
+  const warnings = [...new Set(targets.flatMap(item => item.warnings))];
   return {
     skills: targets[0].skills,
     installed: [...new Set(targets.flatMap(item => item.installed))],
     upgraded: [...new Set(targets.flatMap(item => item.upgraded))],
     kept: [...new Set(targets.flatMap(item => item.kept))],
+    preserved: [...new Set(targets.flatMap(item => item.preserved))],
     pruned: [...new Set(targets.flatMap(item => item.pruned))],
+    ...(warnings.length ? { warnings } : {}),
     agents: summarizeAgentResults(targets),
     manifest_path: targets[0].manifest_path,
     targets,
@@ -340,12 +375,14 @@ export function installStatus(root: string, options: { scope?: InstallScope; hos
     targets = active.length ? active : [projectDefaultTarget(root)];
   }
 
+  const appliedReplayFiles = scope === 'project' ? loadAppliedReplayFiles(root) : new Set<string>();
   const targetStatuses = targets.map(target => {
     const targetKey = resolve(target.skillsDir);
     const record = manifest.targets[targetKey];
     const trackedSkills = record?.skills ?? {};
     const names = [...new Set([...shipped, ...Object.keys(trackedSkills), ...retiredShippedSkills])].sort();
     const knownNames = new Set(names);
+    const syncedSkills: string[] = [];
     const untrackedSkills = isRegularDirectory(target.skillsDir) && !isManagedLinkContainer(target.skillsDir, root, 'skills')
       ? readdirSync(target.skillsDir, { withFileTypes: true })
           .filter(entry =>
@@ -368,6 +405,10 @@ export function installStatus(root: string, options: { scope?: InstallScope; hos
       );
       const tracked = trackedSkills[name];
       if (!shippedSet.has(name)) {
+        if (tracked?.source === 'project_sync') {
+          if (onDisk) syncedSkills.push(name);
+          return [];
+        }
         if (!onDisk && !tracked) return [];
         return [{ name, status: 'retired' as const, on_disk: onDisk, tracked_in_manifest: Boolean(tracked) }];
       }
@@ -385,17 +426,33 @@ export function installStatus(root: string, options: { scope?: InstallScope; hos
         }];
       }
       const diskHash = directorySha256(dest);
-      const status = diskHash === bundleHash ? ('up_to_date' as const) : ('outdated' as const);
+      const localEvolutionReason = diskHash === bundleHash
+        ? undefined
+        : detectLocalSkillEvolution({
+            dest,
+            sourceDir,
+            bundleHash,
+            diskHash,
+            tracked,
+            hasAppliedReplay: scope === 'project' && skillHasAppliedReplay(dest, root, appliedReplayFiles),
+          });
+      const status = diskHash === bundleHash
+        ? ('up_to_date' as const)
+        : localEvolutionReason
+          ? ('locally_modified' as const)
+          : ('outdated' as const);
       return [{
         name,
         status,
         on_disk: true,
         tracked_in_manifest: Boolean(tracked),
+        ...(tracked?.source ? { source: tracked.source } : {}),
+        ...(localEvolutionReason ? { local_evolution_reason: localEvolutionReason } : {}),
         installed_version: tracked?.version ?? skillVersion(dest, warnings),
         bundle_version: bundleVer,
         installed_sha256: diskHash,
         bundle_sha256: bundleHash,
-        ...(status === 'outdated' ? { changed_files: listChangedFiles(sourceDir, dest) } : {}),
+        ...(status !== 'up_to_date' ? { changed_files: listChangedFiles(sourceDir, dest) } : {}),
       }];
     });
     const agents = targetAgentStatuses(target, record, scope, root);
@@ -414,10 +471,13 @@ export function installStatus(root: string, options: { scope?: InstallScope; hos
       summary: {
         up_to_date: skills.filter(item => item.status === 'up_to_date').length,
         outdated: skills.filter(item => item.status === 'outdated').length,
+        locally_modified: skills.filter(item => item.status === 'locally_modified').length,
         not_installed: skills.filter(item => item.status === 'not_installed').length,
         retired: skills.filter(item => item.status === 'retired').length,
+        synced: syncedSkills.length,
         untracked: untrackedSkills.length,
       },
+      ...(syncedSkills.length ? { synced_skills: syncedSkills.sort() } : {}),
       ...(untrackedSkills.length ? { untracked_skills: untrackedSkills } : {}),
       skills,
       agents,
@@ -443,8 +503,9 @@ function applySkillTargets(
   requested: string[],
   options: InstallSkillsOptions,
 ) {
+  const appliedReplayFiles = scope === 'project' ? loadAppliedReplayFiles(root) : new Set<string>();
   const targetResults = targets.map(entry => {
-    const result = installSkillsToTarget(entry, scope, root, requested, options);
+    const result = installSkillsToTarget(entry, scope, root, requested, options, appliedReplayFiles);
     return {
       ...(entry.host ? { host: entry.host } : {}),
       root: entry.target,
@@ -547,6 +608,7 @@ export async function installWorkflow(root: string, options: InstallOptions) {
     const [{ skillsLabel: _label, installBase: _base, targetObj: _target, ...single }] = targetResults;
     return { status: 'installed', scope, ...single, workflows };
   }
+  const warnings = [...new Set(targetResults.flatMap(item => item.warnings))];
   return {
     status: 'installed',
     scope,
@@ -556,11 +618,44 @@ export async function installWorkflow(root: string, options: InstallOptions) {
     installed: [...new Set(targetResults.flatMap(item => item.installed))],
     upgraded: [...new Set(targetResults.flatMap(item => item.upgraded))],
     kept: [...new Set(targetResults.flatMap(item => item.kept))],
+    preserved: [...new Set(targetResults.flatMap(item => item.preserved))],
     pruned: [...new Set(targetResults.flatMap(item => item.pruned))],
+    ...(warnings.length ? { warnings } : {}),
     agents: summarizeAgentResults(targetResults),
     manifest_path: targetResults[0].manifest_path,
     workflows,
   };
+}
+
+const syncSourceCandidates = ['skills', '.evolve/skills', '.agents/skills', '.codex/skills', '.claude/skills'] as const;
+
+function listSyncableSkills(skillsDir: string): string[] {
+  if (!isRegularDirectory(skillsDir)) return [];
+  return readdirSync(skillsDir, { withFileTypes: true })
+    .filter(item => !item.isSymbolicLink() && item.isDirectory() && existsSync(join(skillsDir, item.name, 'SKILL.md')))
+    .map(item => item.name)
+    .sort();
+}
+
+function resolveProjectSkillSourceDir(root: string, requested: readonly string[]) {
+  const candidates: Array<{ rel: string; dir: string; available: string[] }> = [];
+  for (const rel of syncSourceCandidates) {
+    const dir = join(root, rel);
+    const available = listSyncableSkills(dir);
+    if (available.length > 0) {
+      candidates.push({ rel, dir, available });
+    }
+  }
+  if (!candidates.length) {
+    throw new InputError(`Project skills directory not found: ${join(root, 'skills')} (also checked .evolve/skills/, .agents/skills/)`);
+  }
+  if (requested.length) {
+    const exactMatch = candidates.find(c => requested.every(name => c.available.includes(name)));
+    if (exactMatch) return exactMatch;
+    const partialMatch = candidates.find(c => requested.some(name => c.available.includes(name)));
+    if (partialMatch) return partialMatch;
+  }
+  return candidates[0];
 }
 
 export function syncProjectSkills(
@@ -568,20 +663,27 @@ export function syncProjectSkills(
   options: { scope?: InstallScope; host?: string; skill?: string[]; force?: boolean } = {},
 ) {
   const resolvedRoot = resolve(root);
-  const projectSkillsDir = join(resolvedRoot, 'skills');
-  if (!existsSync(projectSkillsDir)) throw new InputError(`Project skills directory not found: ${projectSkillsDir}`);
-  const available = readdirSync(projectSkillsDir, { withFileTypes: true })
-    .filter(item => item.isDirectory() && existsSync(join(projectSkillsDir, item.name, 'SKILL.md')))
-    .map(item => item.name)
-    .sort();
   const requested = options.skill ?? [];
+  const { rel: sourceRel, dir: projectSkillsDir, available } = resolveProjectSkillSourceDir(resolvedRoot, requested);
   const selected = requested.length
     ? requested.map(name => {
-        if (!available.includes(name)) throw new InputError(`Project Skill package not found: skills/${name}`);
+        if (!available.includes(name)) throw new InputError(`Project Skill package not found: ${sourceRel}/${name}`);
         return name;
       })
     : available;
   if (!selected.length) throw new InputError('No project Skill packages found to sync');
+
+  const shipped = shippedSkills();
+  const shippedSet = new Set(shipped);
+  const bundleHashCache = new Map<string, string>();
+  const getBundleHash = (name: string) => {
+    let hash = bundleHashCache.get(name);
+    if (!hash) {
+      hash = directorySha256(join(source, name));
+      bundleHashCache.set(name, hash);
+    }
+    return hash;
+  };
 
   const scope: InstallScope = options.scope ?? 'project';
   const filePath = manifestPath(resolvedRoot, scope);
@@ -592,7 +694,9 @@ export function syncProjectSkills(
         const target = resolveScopeTarget(resolvedRoot, scope, host);
         if (scope === 'project' && isManagedTargetLinkedOnly(target, resolvedRoot)) return false;
         return Boolean(manifest.targets[resolve(target.skillsDir)])
-          || (scope === 'project' ? hasEvolveSkillFiles(target.skillsDir, resolvedRoot) : isRegularDirectory(target.skillsDir));
+          || (scope === 'project'
+            ? (hasEvolveSkillFiles(target.skillsDir, resolvedRoot) || resolve(target.skillsDir) === resolve(projectSkillsDir))
+            : hasEvolveSkillFiles(target.skillsDir));
       });
   const selectedHosts: ProjectInstallHost[] = hostList.length ? hostList : [...installHosts];
   const now = new Date().toISOString();
@@ -621,6 +725,24 @@ export function syncProjectSkills(
       }
       const sourceHash = directorySha256(sourceDir);
       const sourceVer = skillVersion(sourceDir);
+      const recordSource: SkillRecordSource = shippedSet.has(name) && sourceHash === getBundleHash(name)
+        ? 'bundle'
+        : 'project_sync';
+
+      if (resolve(sourceDir) === resolve(dest)) {
+        kept.push(name);
+        const expectedSource = recordSource === 'project_sync' ? 'project_sync' : undefined;
+        if (
+          !skillRecords[name]
+          || skillRecords[name].sha256 !== sourceHash
+          || skillRecords[name].version !== sourceVer
+          || skillRecords[name].source !== expectedSource
+        ) {
+          updateSkillRecord(skillRecords, name, sourceVer, sourceHash, now, recordSource);
+        }
+        continue;
+      }
+
       const destInfo = lstatSync(dest, { throwIfNoEntry: false });
       if (destInfo?.isSymbolicLink()) throw new InputError('Use a regular skill directory: ' + dest);
       const exists = Boolean(destInfo);
@@ -637,17 +759,34 @@ export function syncProjectSkills(
         });
         if (exists) upgraded.push(name);
         else installed.push(name);
-        updateSkillRecord(skillRecords, name, sourceVer, sourceHash, now);
+        updateSkillRecord(skillRecords, name, sourceVer, sourceHash, now, recordSource);
       } else {
         kept.push(name);
+        const expectedSource = recordSource === 'project_sync' ? 'project_sync' : undefined;
+        if (
+          !skillRecords[name]
+          || skillRecords[name].sha256 !== sourceHash
+          || skillRecords[name].source !== expectedSource
+        ) {
+          updateSkillRecord(skillRecords, name, sourceVer, currentDiskHash!, now, recordSource);
+        }
+      }
+    }
+
+    if (!requested.length && resolve(skillsDir) === resolve(projectSkillsDir)) {
+      for (const oldName of Object.keys(skillRecords)) {
+        if (skillRecords[oldName]?.source === 'project_sync' && !available.includes(oldName) && !existsSync(join(skillsDir, oldName))) {
+          delete skillRecords[oldName];
+        }
       }
     }
 
     const linkedOnly = scope === 'project' && isManagedTargetLinkedOnly(target, resolvedRoot);
     if (!linkedOnly || existingRecord || Object.keys(skillRecords).length > 0) {
+      const preservedHost = existingRecord && existingRecord.host === null && !options.host ? null : host;
       manifest.targets[targetKey] = {
         scope,
-        host,
+        host: preservedHost,
         skills_dir: skillsDir,
         agents_dir: target.agentsDir,
         instructions: target.instructions,
@@ -670,7 +809,16 @@ export function syncProjectSkills(
   });
 
   writeManifest(filePath, manifest);
-  return { status: 'synced', scope, skills: selected, manifest_path: filePath, targets: targetResults };
+  const refreshedLinks = scope === 'project' ? refreshManagedSkillLinksAfterUpdate(resolvedRoot) : null;
+  return {
+    status: 'synced',
+    scope,
+    source_dir: projectSkillsDir,
+    skills: selected,
+    manifest_path: filePath,
+    targets: targetResults,
+    ...(refreshedLinks ? { links: refreshedLinks } : {}),
+  };
 }
 
 function detectScopeTargets(root: string, scope: InstallScope, hostFilter?: readonly ProjectInstallHost[]) {
@@ -716,7 +864,7 @@ function detectScopeTargets(root: string, scope: InstallScope, hostFilter?: read
     const recorded = Boolean(record);
     const hasFiles = scope === 'project'
       ? (hasEvolveSkillFiles(target.skillsDir, root) || hasEvolveAgentFiles(target.agentsDir, target.host, root))
-      : (isRegularDirectory(target.skillsDir) || isRegularDirectory(target.agentsDir));
+      : (hasEvolveSkillFiles(target.skillsDir) || hasEvolveAgentFiles(target.agentsDir, target.host));
     if (recorded || hasFiles) {
       skillTargets.push(target);
     }
@@ -806,14 +954,18 @@ export function updateWorkflow(root: string, options: UpdateOptions = {}) {
     installed: string[];
     upgraded: string[];
     kept: string[];
+    preserved: string[];
     pruned: string[];
-    agents: { names: string[]; installed: string[]; upgraded: string[]; kept: string[]; pruned: string[] };
+    warnings: string[];
+    agents: { names: string[]; installed: string[]; upgraded: string[]; kept: string[]; preserved?: string[]; pruned: string[] };
   }> = [];
 
   const pluginTargetResults: Array<Record<string, unknown> & {
     scope: InstallScope;
     host: InstallHost;
     action_status: 'installed' | 'upgraded' | 'kept';
+    preserved?: boolean;
+    warning?: string;
   }> = [];
 
   for (const scope of scopesToScan) {
@@ -833,6 +985,7 @@ export function updateWorkflow(root: string, options: UpdateOptions = {}) {
       const { filePath, targetResults } = applyPluginTargets(resolvedRoot, scope, entry.pluginHosts, selectedSkills, {
         upgrade: true,
         force: options.force,
+        preserveExistingSkills: requestedSkills.length > 0 && !options.force,
       });
       for (const item of targetResults) {
         pluginTargetResults.push({ scope, manifest_path: filePath, ...item });
@@ -842,24 +995,30 @@ export function updateWorkflow(root: string, options: UpdateOptions = {}) {
 
   const touchedProjectSource = skillTargetResults.some(
     item => item.scope === 'project' && (item.host === 'evolve' || item.host === undefined),
-  );
+  ) || (!options.plugin && (!options.scope || options.scope === 'project') && resolve(join(resolvedRoot, 'skills')) === resolve(source));
   const refreshedLinks = touchedProjectSource ? refreshManagedSkillLinksAfterUpdate(resolvedRoot) : null;
 
   const touchedScopes = scopesToScan.filter(scope => {
     const entry = plan.get(scope);
     return Boolean(entry && (entry.skillTargets.length > 0 || entry.pluginHosts.length > 0));
   });
+  const warnings = [...new Set([
+    ...skillTargetResults.flatMap(item => item.warnings),
+    ...pluginTargetResults.map(item => item.warning).filter((item): item is string => Boolean(item)),
+  ])];
 
   return {
     status: 'updated' as const,
     mode,
     bundle_version: bundlePackageVersion(),
+    cli_upgrade: 'To upgrade the evolve CLI binary itself, run: npm install -g self-evolving-workflow@latest',
     scopes: touchedScopes,
     skills: {
       targets: skillTargetResults,
       installed: [...new Set(skillTargetResults.flatMap(item => item.installed))],
       upgraded: [...new Set(skillTargetResults.flatMap(item => item.upgraded))],
       kept: [...new Set(skillTargetResults.flatMap(item => item.kept))],
+      preserved: [...new Set(skillTargetResults.flatMap(item => item.preserved))],
       pruned: [...new Set(skillTargetResults.flatMap(item => item.pruned))],
       agents: summarizeAgentResults(skillTargetResults),
     },
@@ -868,7 +1027,11 @@ export function updateWorkflow(root: string, options: UpdateOptions = {}) {
       installed: pluginTargetResults.filter(item => item.action_status === 'installed').map(item => `${item.scope}:${item.host}`),
       upgraded: pluginTargetResults.filter(item => item.action_status === 'upgraded').map(item => `${item.scope}:${item.host}`),
       kept: pluginTargetResults.filter(item => item.action_status === 'kept').map(item => `${item.scope}:${item.host}`),
+      preserved: pluginTargetResults
+        .filter(item => item.action_status === 'kept' && item.preserved)
+        .map(item => `${item.scope}:${item.host}`),
     },
+    ...(warnings.length ? { warnings } : {}),
     ...(refreshedLinks ? { links: refreshedLinks } : {}),
   };
 }

@@ -59,7 +59,7 @@ interface CommitCache {
 const internal = new Set(orchestrationSteps.map(workflowName));
 const odyssey = new Map(odysseyModes.map(mode => ['ew-odyssey-' + mode, mode]));
 export const commandNames = [
-  ...internal, ...odyssey.keys(), 'ew-swarm', 'ew-impeccable',
+  ...internal, ...odyssey.keys(), 'ew-swarm', 'ew-impeccable', 'ew-prototype',
 ];
 
 export const projectSkillRoots = [

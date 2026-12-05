@@ -19,6 +19,10 @@ export interface WikiEntryMetadata {
   keywords?: string[];
   confidence?: WikiConfidence;
   conflictsWith?: string[];
+  supersedes?: string[];
+  supersededBy?: string;
+  promotedFrom?: string[];
+  mergedFrom?: string[];
 }
 
 export interface WikiContext {
@@ -88,10 +92,30 @@ export function readWikiEntryMetadata(path: string, frontmatter: PageFrontmatter
   const conflictsWith = frontmatter.conflicts_with === undefined
     ? undefined
     : stringList(frontmatter.conflicts_with, 'conflicts_with', path);
+  const supersedes = frontmatter.supersedes === undefined
+    ? undefined
+    : stringList(frontmatter.supersedes, 'supersedes', path);
+  const promotedFrom = frontmatter.promoted_from === undefined
+    ? undefined
+    : stringList(frontmatter.promoted_from, 'promoted_from', path);
+  const mergedFrom = frontmatter.merged_from === undefined
+    ? undefined
+    : stringList(frontmatter.merged_from, 'merged_from', path);
+  let supersededBy: string | undefined;
+  if (frontmatter.superseded_by !== undefined) {
+    if (typeof frontmatter.superseded_by !== 'string' || !frontmatter.superseded_by.trim()) {
+      throw new InputError(`Wiki entry ${path} requires a non-empty string in superseded_by`);
+    }
+    supersededBy = frontmatter.superseded_by.trim();
+  }
   return { mode, status, scope, aliases, ...(categories ? { categories } : {}), ...(repositories ? { repositories } : {}),
     ...(keywords ? { keywords: [...new Set(keywords)] } : {}),
     ...(confidence ? { confidence } : {}),
     ...(conflictsWith?.length ? { conflictsWith } : {}),
+    ...(supersedes?.length ? { supersedes } : {}),
+    ...(supersededBy ? { supersededBy } : {}),
+    ...(promotedFrom?.length ? { promotedFrom } : {}),
+    ...(mergedFrom?.length ? { mergedFrom } : {}),
   };
 }
 

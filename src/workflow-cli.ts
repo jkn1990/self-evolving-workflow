@@ -23,13 +23,14 @@ const options = {
   project: string, global: bool, apply: bool,
   scope: string, host: string, skill: strings, yes: bool, upgrade: bool, prune: bool, plugin: bool,
   'agent-fallback': string, 'all-worktrees': bool, 'if-configured': bool, 'install-hook': bool, quiet: bool,
-  all: bool, 'working-tree': bool,
+  all: bool, 'working-tree': bool, port: string, open: bool, format: string,
 } as const;
 
 const usage = [
   'evolve session create <objective> --id <id> [--chain <commands>] [--actor <id>]',
   'evolve session get|update|complete --session <id>',
   'evolve session list|resume-view',
+  'evolve session ui [--port <n>] [--host 127.0.0.1] [--open]',
   'evolve session step add|update|delete --session <id> --step-id <id>',
   'evolve run create|get|check|read|update|cancel --session <id>',
   'evolve run complete <run> --summary <text> [--verdict done|done_with_concerns] [--gate <gate>] [--next] --session <id>',

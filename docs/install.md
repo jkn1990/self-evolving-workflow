@@ -152,21 +152,35 @@ evolve skill status --scope user --host all
 evolve skill status --host all
 ```
 
-每个 Skill 会返回以下状态之一：`up_to_date`（与当前发布包一致）、`outdated`（本地副本已过期或有变更）、`not_installed`（尚未安装）或 `retired`（已改名或退役的历史 Evolve 包）。
+每个 Skill 会返回以下状态之一：`up_to_date`（与当前发布包一致）、`outdated`（本地副本已过期或有变更）、`locally_modified`（包含本地自进化学习记录、`project_sync` 同步、更高本地版本或三方基线分歧）、`not_installed`（尚未安装）或 `retired`（已改名或退役的历史 Evolve 包）。
 
 ### 一键快速安装与自动更新（`evolve update` / `evolve skill update`）
 
-`evolve update`（等价别名 `evolve skill update`）默认以非交互模式运行（内置 `--upgrade --prune --yes` 语义），会自动扫描当前项目级与用户级已安装的 Skill 目录和宿主原生插件并完成增量更新与退役清理；若尚未检测到任何已有安装，则默认执行用户级全宿主（`codex` / `claude` / `agy`）快速安装：
+`evolve update`（等价别名 `evolve skill update`）基于**当前本机已安装 CLI 内置发布包**以非交互模式运行（内置 `--upgrade --prune --yes` 语义），不会主动联网替换 CLI 本体；若需先升级 CLI，请执行 `npm install -g self-evolving-workflow@latest`。
+
+运行时会自动扫描当前项目级与用户级已包含 Evolve 文件或清单记录的 Skill 目录和宿主原生插件，完成增量更新、退役清理与受管软链接刷新（包含其余活跃 worktree 及已安装的自动同步 Git Hook）；若尚未检测到任何已有安装，则默认执行用户级全宿主（`codex` / `claude` / `agy`）快速安装：
 
 ```sh
-# 自动检测并更新所有已安装的项目级与用户级 Skill / 插件（无已有安装时快速安装到用户级全部宿主）
+# 先更新全局 CLI 本体（如需要新版内置包），再同步项目与用户级资产
+npm install -g self-evolving-workflow@latest
 evolve update
 evolve skill update
 
-# 仅快速安装或更新指定范围 / 宿主 / 插件
+# 仅快速安装或更新指定范围 / 宿主 / 插件（支持单包更新，插件更新保留其余已装 Skill）
 evolve update --scope project --host all
 evolve update --scope user --host agy
 evolve update --plugin --scope project --host all
+```
+
+> **本地自进化保护机制**：`evolve update` 与 `evolve skill upgrade` 会自动跳过并保留存在本地自进化痕迹的 Skill（含 `<!-- evolve:learning:... -->` / `references/learnings/`、已应用的 `skill apply` 提交、本地语义化版本高于内置包、通过 `evolve skill sync` 标记为 `project_sync` 的项目覆盖，以及跨 CLI 升级发生的三方基线分歧），同时保留通过 `evolve skill sync` 同步的自定义项目 Skill 不受 `--prune` 删除；如需强制以官方内置包覆盖本地修改，请显式传入 `--force`。
+
+### 同步项目本地/自进化 Skill（`evolve skill sync`）
+
+在完成 `/workflow-evolve` 补丁或新增自定义 Skill 后，可执行 `evolve skill sync`（自动探测 `skills/`、`.evolve/skills/`、`.agents/skills/` 等项目源目录），将更新同步至已配置的宿主目录、写入 `project_sync` 来源标记，并自动刷新受管软链接：
+
+```sh
+evolve skill sync
+evolve skill sync --scope user --host all
 ```
 
 ### 升级已有 Skill 与清理退役旧包
@@ -187,7 +201,7 @@ evolve skill upgrade --host all --prune
 evolve skill install --scope project --host agy --force --yes
 ```
 
-> `--prune` 仅会删除安装清单中记录的已退役 Evolve Skill 及已知历史旧包（如 `team-swarm`），不会删除用户自行编写的自定义 Skill。
+> `--prune` 仅会删除安装清单中记录的已退役 Evolve Skill 及已知历史旧包（如 `team-swarm`），不会删除用户自行编写的自定义 Skill 或经 `evolve skill sync` 同步的 `project_sync` Skill。
 
 ---
 

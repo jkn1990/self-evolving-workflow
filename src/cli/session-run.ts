@@ -12,6 +12,14 @@ export async function handleSessionOrRunCommand(
   values: Record<string, unknown>,
   print: (value: unknown) => void,
 ): Promise<boolean> {
+  if (group === 'session' && action === 'ui') {
+    const { homedir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { EVOLVE_DIR } = await import('../common.js');
+    const { launchPanelCli } = await import('../panel/cli-launch.js');
+    await launchPanelCli(root, join(homedir(), EVOLVE_DIR), values, value => print(value));
+    return true;
+  }
   const { WorkflowStore, workflowId } = await import('../workflow-runtime.js');
   const store = new WorkflowStore(root);
   const id = () => workflowId(values.session ?? values.id, 'Session ID');

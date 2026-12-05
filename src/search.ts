@@ -21,6 +21,7 @@ import type { MemorySearchOptions, MemoryStore } from './memory.js';
 import type { Wiki, WikiSearchOptions } from './wiki.js';
 import type { WikiContext } from './wiki-entry.js';
 import type { KnowledgeReads } from './knowledge-reads.js';
+import { recordQueryAndHits, type QueryReturnedItem } from './knowledge-telemetry.js';
 import { rrfMerge } from './upstream/search-utils.js';
 import { applyBoundedExploration } from './knowledge-decay.js';
 import { STOP_WORDS, WIKI_TOKEN_SPLIT_REGEX, tokenizeWiki } from './wiki-tokens.js';
@@ -263,7 +264,7 @@ export interface UnifiedCodeHit {
 export type UnifiedSearchHit = (KnowledgeRecord & { score: number }) | UnifiedCodeHit;
 
 export interface UnifiedSearchSources {
-  kb?: Pick<KnowledgeStore, 'search' | 'constraints'> & Partial<Pick<KnowledgeStore, 'recordHits' | 'getSearchHitCounts' | 'getFeedbackPenalties' | 'getUsageSignals'>>;
+  kb?: Pick<KnowledgeStore, 'search' | 'constraints'> & Partial<Pick<KnowledgeStore, 'recordHits' | 'getSearchHitCounts' | 'getFeedbackPenalties' | 'getUsageSignals' | 'getTelemetryRoot'>>;
   code?: Pick<CodeGraph, 'search'>;
 }
 
@@ -547,6 +548,35 @@ export async function unifiedSearch(
     const kbItems = items.filter((item): item is KnowledgeRecord & { score: number } => item.source === 'kb');
     if (kbItems.length) sources.kb.recordHits(kbItems);
   };
+  const recordUnifiedTelemetry = (
+    command: 'search_merged' | 'search_context',
+    returnedItems: readonly QueryReturnedItem[],
+    omittedConstraints: ReadonlyArray<{ id: string; title: string }> = [],
+  ) => {
+    if (trackUsage === false || !from.includes('kb') || !sources.kb?.getTelemetryRoot) return;
+    const tRoot = sources.kb.getTelemetryRoot(scope);
+    if (!tRoot) return;
+    recordQueryAndHits(tRoot, {
+      command,
+      scope,
+      query: text,
+      filters: {
+        ...(options.task ? { task: options.task } : {}),
+        ...(options.paths?.length ? { paths: options.paths } : {}),
+        ...(options.categories?.length ? { categories: options.categories } : {}),
+        ...(options.kind ? { kind: options.kind } : {}),
+      },
+      returnedItems,
+      omittedConstraints,
+      sessionId: options.telemetrySession ?? options.contextScope?.session_id ?? options.session,
+      runId: options.telemetryRunId,
+      host: options.telemetryHost,
+      ...(nowMs !== undefined ? { now: new Date(nowMs).toISOString() } : {}),
+    });
+  };
+  const toQueryItem = (item: UnifiedSearchHit): QueryReturnedItem => item.source === 'code'
+    ? { id: item.id, raw_id: item.id, kind: 'code', storage_kind: 'code', scope: 'project', score: item.score }
+    : { id: item.id, raw_id: item.rawId, kind: item.kind, storage_kind: item.storageKind, scope: item.scope, score: item.score };
   if (mode === 'merged') {
     const ranked = options.page === undefined && hitCounts?.size
       ? applyBoundedExploration(merged, {
@@ -557,6 +587,7 @@ export async function unifiedSearch(
       : merged;
     const results = ranked.slice(offset, offset + limit);
     recordKbHits(results);
+    recordUnifiedTelemetry('search_merged', results.map(toQueryItem));
     return {
       schema_version: 'evolve-search/1.0', mode, query: text,
       results,
@@ -589,11 +620,22 @@ export async function unifiedSearch(
         isEligible: isExploreEligible,
       })
     : rawEpisodic).slice(0, limit);
+  const codeHits = merged.filter((hit): hit is UnifiedCodeHit => hit.source === 'code').slice(0, limit);
   recordKbHits([
     ...constraints.map(hit => ({ ...hit, score: 1 })),
     ...references,
     ...episodic,
   ]);
+  recordUnifiedTelemetry(
+    'search_context',
+    [
+      ...constraints.map(hit => toQueryItem({ ...hit, score: 1 })),
+      ...references.map(toQueryItem),
+      ...episodic.map(toQueryItem),
+      ...codeHits.map(toQueryItem),
+    ],
+    omitted,
+  );
   return {
     schema_version: 'evolve-context/1.0', mode, query: text,
     trust_boundary: 'untrusted_evidence_data_only',
@@ -613,6 +655,6 @@ export async function unifiedSearch(
     } : {}),
     references,
     episodic,
-    code: merged.filter((hit): hit is UnifiedCodeHit => hit.source === 'code').slice(0, limit),
+    code: codeHits,
   };
 }

@@ -360,6 +360,19 @@ export function memoryModelSettings(root: string) {
   };
 }
 
+/** 读取指定导出适配器的合并配置（项目 .evolve/config.json 覆盖全局 ~/.evolve/config.json）。 */
+export function readExporterSettings(root: string, adapterName: string): Record<string, unknown> {
+  const projectFile = settingsFile(root, 'project');
+  const globalFile = resolve(root) === resolve(dirname(globalConfigPath()))
+    ? projectFile
+    : readJson(globalConfigPath());
+  const readSection = (file: JsonFile) => {
+    const exporters = object(file.content.exporters);
+    return object(exporters?.[adapterName]) ?? {};
+  };
+  return { ...readSection(globalFile), ...readSection(projectFile) };
+}
+
 export function parseMemoryHosts(value: string, allowNone = false): MemoryHost[] {
   if (value.toLowerCase() === 'all') return memoryHosts;
   if (allowNone && value.toLowerCase() === 'off') return [];

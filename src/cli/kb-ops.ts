@@ -10,8 +10,15 @@ import { CodeGraph } from '../code.js';
 import { InputError, NotFoundError, evolvePath, requireText } from '../common.js';
 import { collectHistorySignals } from '../history-signals.js';
 import { type KnowledgeInput, type KnowledgeMutationOptions, type KnowledgeStore, type KnowledgeFilters } from '../kb.js';
+import {
+  buildKnowledgeExportBundle, discoverExporterAdapters, runKnowledgeExport,
+} from '../knowledge-export.js';
 import { lintKnowledge, renderKbLintCompact } from '../knowledge-lint.js';
 import { validateKnowledgeReads, type KnowledgeQueryItem, type KnowledgeReads } from '../knowledge-reads.js';
+import {
+  computeKnowledgeAnalytics, getKnowledgeLineage, listConflicts, renderKbAnalyticsCompact,
+  resolveConflictById, syncLintConflicts, telemetryRootsForScope, type ConflictStatus,
+} from '../knowledge-telemetry.js';
 import {
   configureMemory, inspectMemoryHooks, installCodexMemoryHook, memoryModelSettings, parseMemoryHosts,
 } from '../memory-config.js';
@@ -152,7 +159,13 @@ async function handleKbCrud(env: KnowledgeCliEnv): Promise<void> {
   const evidence = values.evidence as string[] | undefined;
   const fromSearch = typeof values['from-search'] === 'string' ? values['from-search'] : undefined;
   const mutationOptions: KnowledgeMutationOptions = {
-    scope: writeScope, kind, evidence, apply: Boolean(values.apply), knowledgeReads, fromSearchId: fromSearch,
+    scope: writeScope,
+    kind,
+    evidence,
+    apply: Boolean(values.apply),
+    supersededBy: typeof values['superseded-by'] === 'string' ? values['superseded-by'] : undefined,
+    knowledgeReads,
+    fromSearchId: fromSearch,
   };
   const input = (content: string | undefined): KnowledgeInput => ({
     kind,
@@ -165,6 +178,9 @@ async function handleKbCrud(env: KnowledgeCliEnv): Promise<void> {
     priority: numberOption(values.priority, 'priority'),
     status: values.status as KnowledgeInput['status'],
     supersedes: values.supersedes as string[] | undefined,
+    supersededBy: typeof values['superseded-by'] === 'string' ? values['superseded-by'] : undefined,
+    promotedFrom: values['promoted-from'] as string[] | undefined,
+    mergedFrom: values['merged-from'] as string[] | undefined,
     scope: values['entry-scope'] as string[] | undefined,
     categories: values.category as string[] | undefined,
     sources: evidence,
@@ -528,7 +544,7 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
 }
 
 export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
-  const { action, args, values, root, globalRoot, scope, writeScope, writeRoot, format, wiki, modelClient, hookInput, traceFile, initialTrace, knowledgeReads, print, persistTrace, withTrace, openKnowledge } = env;
+  const { action, args, values, root, globalRoot, scope, writeScope, writeRoot, format, filters, wiki, modelClient, hookInput, traceFile, initialTrace, knowledgeReads, print, persistTrace, withTrace, openKnowledge } = env;
   if (!action) return false;
   if (['add', 'get', 'list', 'search', 'update', 'delete'].includes(action)) { await handleKbCrud(env); return true; }
   if (action === 'config') {
@@ -563,7 +579,13 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
       (values.evidence as string[] | undefined) ?? [],
       values['content-hash'] as string | undefined,
     );
-    if (result.kind !== 'code') openKnowledge(false).recordFeedback(result.id, result.outcome, scope);
+    if (result.kind !== 'code') {
+      openKnowledge(false).recordFeedback(result.id, result.outcome, scope, {
+        contentSha256: result.content_sha256,
+        evidence: result.evidence,
+        fromSearchId: values['from-search'] as string | undefined,
+      });
+    }
     persistTrace();
     print(withTrace(result));
     return true;
@@ -640,8 +662,150 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
   if (action === 'lint') {
     const kb = openKnowledge(false);
     const report = lintKnowledge({ root, scope, layers: kb.getLayers() });
+    for (const tRoot of telemetryRootsForScope(root, globalRoot, scope)) {
+      syncLintConflicts(tRoot, report);
+    }
     if (format === 'compact') { process.stdout.write(renderKbLintCompact(report)); return true; }
     print(report);
+    return true;
+  }
+  if (action === 'analytics') {
+    const kb = openKnowledge(false);
+    const report = computeKnowledgeAnalytics({
+      root,
+      globalRoot,
+      scope,
+      layers: kb.getLayers(),
+      since: typeof values.since === 'string' ? values.since : undefined,
+      limit: env.limit,
+    });
+    if (format === 'compact') { process.stdout.write(renderKbAnalyticsCompact(report)); return true; }
+    print(report);
+    return true;
+  }
+  if (action === 'conflicts') {
+    if (args[0] === 'resolve') {
+      const conflictId = requireText(args[1], 'conflict ID');
+      const status = (typeof values.status === 'string' ? values.status : 'resolved_superseded') as Extract<
+        ConflictStatus, 'resolved_superseded' | 'resolved_merged' | 'dismissed'
+      >;
+      if (!['resolved_superseded', 'resolved_merged', 'dismissed'].includes(status)) {
+        throw new InputError('Conflict resolution status must be resolved_superseded, resolved_merged, or dismissed');
+      }
+      const targetRoot = scope === 'global' ? globalRoot : root;
+      const updated = resolveConflictById(targetRoot, conflictId, {
+        status,
+        rationale: typeof values.reason === 'string' ? values.reason : undefined,
+      });
+      if (!updated) throw new NotFoundError(`Conflict not found: ${conflictId}`);
+      print(updated);
+      return true;
+    }
+    const statusFilter = (typeof values.status === 'string' ? values.status : 'unresolved') as ConflictStatus | 'unresolved' | 'all';
+    if (!['open', 'contested', 'resolved_superseded', 'resolved_merged', 'dismissed', 'unresolved', 'all'].includes(statusFilter)) {
+      throw new InputError('Invalid conflict status filter');
+    }
+    const entryFilter = typeof values.entry === 'string' ? values.entry : undefined;
+    const seen = new Set<string>();
+    const items = [];
+    for (const tRoot of telemetryRootsForScope(root, globalRoot, scope)) {
+      for (const item of listConflicts(tRoot, { status: statusFilter, entryId: entryFilter, limit: env.limit })) {
+        if (!seen.has(item.conflict_id)) {
+          seen.add(item.conflict_id);
+          items.push(item);
+        }
+      }
+    }
+    print({ scope, status: statusFilter, total: items.length, conflicts: items });
+    return true;
+  }
+  if (action === 'lineage') {
+    const rawId = requireText(args[0], 'record ID');
+    const kb = openKnowledge(false);
+    const resolved = kb.get(rawId, { ...filters, status: 'all', trackUsage: false });
+    const targetId = resolved?.rawId ?? rawId;
+    const roots = resolved
+      ? [resolved.scope === 'global' ? globalRoot : root]
+      : telemetryRootsForScope(root, globalRoot, scope);
+    const merged = {
+      id: targetId,
+      ...(resolved ? { kind: resolved.kind, scope: resolved.scope, status: resolved.status, title: resolved.title } : {}),
+      supersedes: [] as ReturnType<typeof getKnowledgeLineage>['supersedes'],
+      superseded_by: [] as ReturnType<typeof getKnowledgeLineage>['superseded_by'],
+      merges: [] as ReturnType<typeof getKnowledgeLineage>['merges'],
+      merged_into: [] as ReturnType<typeof getKnowledgeLineage>['merged_into'],
+      promotes_to: [] as ReturnType<typeof getKnowledgeLineage>['promotes_to'],
+      promoted_from: [] as ReturnType<typeof getKnowledgeLineage>['promoted_from'],
+      conflicts: [] as ReturnType<typeof getKnowledgeLineage>['conflicts'],
+    };
+    const seenEdge = new Set<string>();
+    const seenConf = new Set<string>();
+    for (const tRoot of roots) {
+      const part = getKnowledgeLineage(tRoot, targetId);
+      for (const key of ['supersedes', 'superseded_by', 'merges', 'merged_into', 'promotes_to', 'promoted_from'] as const) {
+        for (const edge of part[key]) {
+          if (!seenEdge.has(`${key}:${edge.id}`)) {
+            seenEdge.add(`${key}:${edge.id}`);
+            merged[key].push(edge);
+          }
+        }
+      }
+      for (const conflict of part.conflicts) {
+        if (!seenConf.has(conflict.conflict_id)) {
+          seenConf.add(conflict.conflict_id);
+          merged.conflicts.push(conflict);
+        }
+      }
+    }
+    print(merged);
+    return true;
+  }
+  if (action === 'export') {
+    const exporterPath = typeof values.exporter === 'string' ? values.exporter : undefined;
+    if (values['list-targets']) {
+      const adapters = await discoverExporterAdapters(root, globalRoot, exporterPath);
+      print({
+        targets: [...adapters.values()].map(item => ({
+          name: item.name,
+          source: item.source ?? 'builtin',
+          ...(item.description ? { description: item.description } : {}),
+        })),
+      });
+      return true;
+    }
+    const kb = openKnowledge(false);
+    const target = typeof values.target === 'string' ? values.target : 'json';
+    const includeDeprecated = Boolean(values['include-deprecated']);
+    const bundle = buildKnowledgeExportBundle({
+      root,
+      globalRoot,
+      scope,
+      layers: kb.getLayers(),
+      kind: env.kind,
+      categories: env.contextValues.categories,
+      since: typeof values.since === 'string' ? values.since : undefined,
+      includeDeprecated,
+    });
+    const report = await runKnowledgeExport(bundle, {
+      root,
+      globalRoot,
+      target,
+      targetProfile: typeof values['target-profile'] === 'string' ? values['target-profile'] : '',
+      out: typeof values.out === 'string' ? values.out : undefined,
+      databaseId: typeof values['database-id'] === 'string' ? values['database-id'] : undefined,
+      parentPageId: typeof values['parent-page-id'] === 'string' ? values['parent-page-id'] : undefined,
+      dryRun: Boolean(values['dry-run']),
+      force: Boolean(values.force),
+      includeDeprecated,
+      exporterPath,
+    });
+    if (report.summary.errors > 0) process.exitCode = 1;
+    if (target === 'json' && !values.out && !values['dry-run'] && report.bundle) {
+      print(report.bundle);
+      return true;
+    }
+    const { bundle: _omitBundle, ...summaryReport } = report;
+    print(summaryReport);
     return true;
   }
   if (action === 'import') {
@@ -676,5 +840,15 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
   if (action === 'apply') { print(applyWikiChange(wiki, requireText(args[0], 'change ID'))); return true; }
   if (action === 'ingest') { print(await wiki.ingest(requireText(args[0], 'source file'), { llm: modelClient(), propose: Boolean(values.propose) })); return true; }
   if (action === 'harvest' || action === 'candidates') { await handleKbHarvestAndCandidates(env); return true; }
+  if (action === 'ui') {
+    const { launchPanelCli } = await import('../panel/cli-launch.js');
+    await launchPanelCli(root, globalRoot, values, result => print(result));
+    return true;
+  }
+  if (action === 'mcp') {
+    const { runMcpAppServer } = await import('../mcp-app-server.js');
+    await runMcpAppServer({ root, globalRoot });
+    return true;
+  }
   return false;
 }

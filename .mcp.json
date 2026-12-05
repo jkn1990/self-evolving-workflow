@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "evolve-studio": {
+      "command": "node",
+      "args": [
+        "./bin/evolve-mcp.mjs"
+      ]
+    }
+  }
+}

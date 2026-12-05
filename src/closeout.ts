@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { buildCloseoutHarvestPrompt, buildWikiRelationPrompt } from './agent-memory-prompts.js';
-import { InputError, NotFoundError, openDb, requireText, transaction } from './common.js';
+import { evolveDir, InputError, NotFoundError, openDb, requireText, transaction } from './common.js';
+import { upsertConflict } from './knowledge-telemetry.js';
 import { extractMemoryInputs, validateConversationMessages, type ConversationMessage } from './memory.js';
 import { chatWithFormatRetry, extractJsonArray, type LlmClient } from './upstream/llm.js';
 import { readWikiPages, type Wiki } from './wiki.js';
@@ -594,6 +596,7 @@ async function harvestResolvedCompletion(wiki: Wiki, project: string, completion
     });
     const pending = candidates.filter(candidate => candidate.candidate_kind !== undefined || !appendReferenceSources(wiki, identity, candidate));
     if (pending.length !== candidates.length && !wiki.readableIndexPath()) wiki.build();
+    const scope = resolve(wiki.root) === resolve(evolveDir(homedir())) ? 'global' : 'project';
     const result = transaction(db, () => {
       const savedReplay = previous();
       if (savedReplay) return { id: identity, replayed: true, candidates: savedReplay, ...metadata };
@@ -601,6 +604,25 @@ async function harvestResolvedCompletion(wiki: Wiki, project: string, completion
         .run(identity, payloadHash, JSON.stringify(pending), metadata.session_id, metadata.receipt_id);
       return { id: identity, replayed: false, candidates: pending, ...metadata };
     });
+    if (!result.replayed) {
+      for (const candidate of pending) {
+        for (const rel of candidate.related_entries ?? []) {
+          if (rel.relation !== 'conflict' && rel.relation !== 'overlap') continue;
+          upsertConflict(wiki.root, {
+            leftId: `candidate:${identity}:${candidate.id}`,
+            rightId: rel.id,
+            leftKind: 'candidate',
+            rightKind: 'wiki',
+            scope,
+            relation: rel.relation,
+            reason: `Harvest candidate (${candidate.candidate_kind ?? 'reference'}) ${rel.relation} with ${rel.id}`,
+            detectedBy: 'kb_harvest',
+            status: 'open',
+            evidence: [...candidate.sources, ...rel.sources],
+          });
+        }
+      }
+    }
     return result;
   } finally {
     db.close();

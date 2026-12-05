@@ -6,15 +6,20 @@ import { createInterface } from 'node:readline/promises';
 import { InputError, stripBom, writeJsonAtomic } from '../common.js';
 import { renderAgentForHost } from './agents.js';
 import {
+  compareSemver,
   copyDirectoryAtomicContent,
   directorySha256,
+  explicitSkillVersion,
+  hasLocalLearnings,
+  isSha256Hex,
   readManifest,
   readManifestWithError,
   stageAndSyncDirectory,
   validateInstallDirectory,
   writeManifest,
 } from './fs-sync.js';
-import { buildPluginRulesMarkdown, provisionInstructions } from './instructions.js';
+import { activeInstructionLabels, buildPluginRulesMarkdown, provisionInstructions } from './instructions.js';
+import { isRegularDirectory } from './link-git.js';
 import {
   FALLBACK_LOGO_SVG,
   PLUGIN_AUTHOR,
@@ -68,6 +73,7 @@ export function buildClaudePluginManifest(selectedSkills: string[], version: str
     license: 'MIT',
     keywords: ['workflow', 'orchestration', 'knowledge-graph', 'memory', 'wiki', 'skills'],
     skills: selectedSkills.map(name => `./skills/${name}`),
+    mcpServers: './.mcp.json',
   };
 }
 
@@ -112,6 +118,7 @@ export function buildCodexCompatManifest(version: string) {
     license: 'MIT',
     keywords: ['workflow', 'orchestration', 'knowledge-graph', 'memory', 'wiki', 'skills'],
     skills: './skills/',
+    mcpServers: './.mcp.json',
     interface: buildCodexInterface(),
   };
 }
@@ -182,10 +189,59 @@ function upsertCodexMarketplace(marketplacePath: string, pluginRelPath: string):
   writeJsonAtomic(marketplacePath, next);
 }
 
-function writeStageJson(stageDir: string, relPath: string, value: unknown): void {
-  const dest = join(stageDir, relPath);
-  mkdirSync(dirname(dest), { recursive: true });
-  writeFileSync(dest, JSON.stringify(value, null, 2) + '\n', 'utf8');
+function buildPluginMcpConfig(entryArg: string) {
+  return {
+    mcpServers: {
+      'evolve-studio': {
+        command: 'node',
+        args: [entryArg],
+      },
+    },
+  };
+}
+
+function readPluginMcpScript(): Buffer | undefined {
+  const scriptPath = resolve(assetsSource, '..', 'bin', 'evolve-mcp.mjs');
+  return existsSync(scriptPath) ? readFileSync(scriptPath) : undefined;
+}
+
+function collectPluginGeneratedFiles(kind: PluginBundleKind, selectedSkills: string[], version: string): Array<[string, Buffer | string]> {
+  const serializeJson = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
+  const files: Array<[string, Buffer | string]> = [];
+  const mcpScript = readPluginMcpScript();
+  if (mcpScript) {
+    files.push(['bin/evolve-mcp.mjs', mcpScript]);
+  }
+  if (kind === 'claude') {
+    files.push(['.claude-plugin/plugin.json', serializeJson(buildClaudePluginManifest(selectedSkills, version))]);
+    files.push(['.mcp.json', serializeJson(buildPluginMcpConfig('${CLAUDE_PLUGIN_ROOT}/bin/evolve-mcp.mjs'))]);
+    return files;
+  }
+  if (kind === 'codex') {
+    files.push(['plugin.json', serializeJson(buildPortablePluginManifest(version))]);
+    files.push(['.codex-plugin/plugin.json', serializeJson(buildCodexCompatManifest(version))]);
+    files.push(['.mcp.json', serializeJson(buildPluginMcpConfig('./bin/evolve-mcp.mjs'))]);
+    return files;
+  }
+  if (kind === 'agy') {
+    files.push(['plugin.json', serializeJson(buildAgyPluginManifest(version))]);
+    files.push(['mcp_config.json', serializeJson(buildPluginMcpConfig('${PLUGIN_ROOT}/bin/evolve-mcp.mjs'))]);
+    files.push(['rules/AGENTS.md', buildPluginRulesMarkdown()]);
+    return files;
+  }
+  files.push(['.claude-plugin/plugin.json', serializeJson(buildClaudePluginManifest(selectedSkills, version))]);
+  files.push(['.claude-plugin/marketplace.json', serializeJson(buildClaudeMarketplaceManifest('./', version))]);
+  files.push(['.codex-plugin/plugin.json', serializeJson(buildCodexCompatManifest(version))]);
+  files.push(['.agents/plugins/marketplace.json', serializeJson({
+    name: PLUGIN_NAME,
+    interface: { displayName: PLUGIN_DISPLAY_NAME },
+    plugins: [buildCodexMarketplaceEntry('./')],
+  })]);
+  files.push(['.antigravity-plugin/plugin.json', serializeJson(buildAgyPluginManifest(version))]);
+  files.push(['.mcp.json', serializeJson(buildPluginMcpConfig('./bin/evolve-mcp.mjs'))]);
+  files.push(['mcp_config.json', serializeJson(buildPluginMcpConfig('${PLUGIN_ROOT}/bin/evolve-mcp.mjs'))]);
+  files.push(['rules/AGENTS.md', buildPluginRulesMarkdown()]);
+  return files;
 }
 
 export function stagePluginContents(stageDir: string, kind: PluginBundleKind, selectedSkills: string[], agents: string[]): void {
@@ -205,32 +261,11 @@ export function stagePluginContents(stageDir: string, kind: PluginBundleKind, se
   const logoDest = join(stageDir, 'assets', 'logo.svg');
   writeFileSync(logoDest, existsSync(logoSrc) ? readFileSync(logoSrc) : FALLBACK_LOGO_SVG);
 
-  if (kind === 'claude') {
-    writeStageJson(stageDir, '.claude-plugin/plugin.json', buildClaudePluginManifest(selectedSkills, version));
-    return;
+  for (const [relPath, content] of collectPluginGeneratedFiles(kind, selectedSkills, version)) {
+    const dest = join(stageDir, ...relPath.split('/'));
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, content);
   }
-  if (kind === 'codex') {
-    writeStageJson(stageDir, 'plugin.json', buildPortablePluginManifest(version));
-    writeStageJson(stageDir, '.codex-plugin/plugin.json', buildCodexCompatManifest(version));
-    return;
-  }
-  if (kind === 'agy') {
-    writeStageJson(stageDir, 'plugin.json', buildAgyPluginManifest(version));
-    mkdirSync(join(stageDir, 'rules'), { recursive: true });
-    writeFileSync(join(stageDir, 'rules', 'AGENTS.md'), buildPluginRulesMarkdown(), 'utf8');
-    return;
-  }
-  writeStageJson(stageDir, '.claude-plugin/plugin.json', buildClaudePluginManifest(selectedSkills, version));
-  writeStageJson(stageDir, '.claude-plugin/marketplace.json', buildClaudeMarketplaceManifest('./', version));
-  writeStageJson(stageDir, '.codex-plugin/plugin.json', buildCodexCompatManifest(version));
-  writeStageJson(stageDir, '.agents/plugins/marketplace.json', {
-    name: PLUGIN_NAME,
-    interface: { displayName: PLUGIN_DISPLAY_NAME },
-    plugins: [buildCodexMarketplaceEntry('./')],
-  });
-  writeStageJson(stageDir, '.antigravity-plugin/plugin.json', buildAgyPluginManifest(version));
-  mkdirSync(join(stageDir, 'rules'), { recursive: true });
-  writeFileSync(join(stageDir, 'rules', 'AGENTS.md'), buildPluginRulesMarkdown(), 'utf8');
 }
 
 export function hasPluginManifest(dir: string): boolean {
@@ -283,26 +318,8 @@ export function pluginBundleSha256(kind: PluginBundleKind, selectedSkills: strin
   const logoSrc = join(assetsSource, 'logo.svg');
   putFile('assets/logo.svg', existsSync(logoSrc) ? readFileSync(logoSrc) : FALLBACK_LOGO_SVG);
 
-  const serializeJson = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
-  if (kind === 'claude') {
-    putFile('.claude-plugin/plugin.json', serializeJson(buildClaudePluginManifest(selectedSkills, version)));
-  } else if (kind === 'codex') {
-    putFile('plugin.json', serializeJson(buildPortablePluginManifest(version)));
-    putFile('.codex-plugin/plugin.json', serializeJson(buildCodexCompatManifest(version)));
-  } else if (kind === 'agy') {
-    putFile('plugin.json', serializeJson(buildAgyPluginManifest(version)));
-    putFile('rules/AGENTS.md', buildPluginRulesMarkdown());
-  } else {
-    putFile('.claude-plugin/plugin.json', serializeJson(buildClaudePluginManifest(selectedSkills, version)));
-    putFile('.claude-plugin/marketplace.json', serializeJson(buildClaudeMarketplaceManifest('./', version)));
-    putFile('.codex-plugin/plugin.json', serializeJson(buildCodexCompatManifest(version)));
-    putFile('.agents/plugins/marketplace.json', serializeJson({
-      name: PLUGIN_NAME,
-      interface: { displayName: PLUGIN_DISPLAY_NAME },
-      plugins: [buildCodexMarketplaceEntry('./')],
-    }));
-    putFile('.antigravity-plugin/plugin.json', serializeJson(buildAgyPluginManifest(version)));
-    putFile('rules/AGENTS.md', buildPluginRulesMarkdown());
+  for (const [relPath, content] of collectPluginGeneratedFiles(kind, selectedSkills, version)) {
+    putFile(relPath, content);
   }
 
   const hash = createHash('sha256');
@@ -323,12 +340,67 @@ export function pluginBundleSha256(kind: PluginBundleKind, selectedSkills: strin
   return hash.digest('hex');
 }
 
+function existingPluginShippedSkills(
+  pluginDir: string,
+  prevRecord: PluginManifestRecord | undefined,
+  shipped: string[],
+): string[] {
+  const shippedSet = new Set(shipped);
+  const found = new Set<string>(
+    (prevRecord?.skills ?? []).filter(name => shippedSet.has(name)),
+  );
+  const skillsSubdir = join(pluginDir, 'skills');
+  if (isRegularDirectory(skillsSubdir)) {
+    for (const entry of readdirSync(skillsSubdir, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink() && entry.isDirectory() && shippedSet.has(entry.name) && existsSync(join(skillsSubdir, entry.name, 'SKILL.md'))) {
+        found.add(entry.name);
+      }
+    }
+  }
+  return [...found];
+}
+
+function detectPluginLocalEvolution(
+  pluginDir: string,
+  bundleHash: string,
+  diskHash: string | undefined,
+  selectedSkills: string[],
+  prevRecord?: PluginManifestRecord,
+): string | undefined {
+  if (!diskHash || diskHash === bundleHash) return undefined;
+  const skillsSubdir = join(pluginDir, 'skills');
+  if (isRegularDirectory(skillsSubdir)) {
+    for (const name of selectedSkills) {
+      const diskSkillDir = join(skillsSubdir, name);
+      if (!isRegularDirectory(diskSkillDir)) continue;
+      const sourceSkillDir = join(source, name);
+      if (hasLocalLearnings(diskSkillDir) && !hasLocalLearnings(sourceSkillDir)) {
+        return `Skill '${name}' inside plugin contains local Evolve learnings`;
+      }
+      const diskVer = explicitSkillVersion(diskSkillDir);
+      const bundleVer = explicitSkillVersion(sourceSkillDir);
+      if (diskVer && bundleVer && compareSemver(diskVer, bundleVer) > 0) {
+        return `Skill '${name}' inside plugin exceeds bundled version`;
+      }
+    }
+  }
+  if (
+    prevRecord
+    && isSha256Hex(prevRecord.sha256)
+    && prevRecord.sha256 !== bundleHash
+    && diskHash !== prevRecord.sha256
+  ) {
+    return 'Modified locally relative to installed plugin baseline (3-way divergence)';
+  }
+  return undefined;
+}
+
 function installPluginBundleDir(
   pluginDir: string,
   installBase: string,
   kind: PluginBundleKind,
   selectedSkills: string[],
-  options: { upgrade?: boolean; force?: boolean; checkExistingDir?: boolean } = {},
+  options: { upgrade?: boolean; force?: boolean; checkExistingDir?: boolean; existingRecord?: PluginManifestRecord } = {},
 ) {
   const agents = shippedAgents();
   const parent = dirname(pluginDir);
@@ -345,7 +417,10 @@ function installPluginBundleDir(
   const bundleHash = pluginBundleSha256(kind, selectedSkills, agents);
   const exists = Boolean(destInfo);
   const diskHash = exists ? directorySha256(pluginDir) : undefined;
-  const shouldReplace = exists && (options.force || (options.upgrade && diskHash !== bundleHash));
+  const localEvolutionReason = exists && !options.force && options.upgrade
+    ? detectPluginLocalEvolution(pluginDir, bundleHash, diskHash, selectedSkills, options.existingRecord)
+    : undefined;
+  const shouldReplace = exists && (options.force || (options.upgrade && diskHash !== bundleHash && !localEvolutionReason));
   let actionStatus: 'installed' | 'upgraded' | 'kept' = 'kept';
 
   if (!exists || shouldReplace) {
@@ -364,6 +439,7 @@ function installPluginBundleDir(
   }
   return {
     action_status: actionStatus,
+    ...(localEvolutionReason ? { preserved: true, warning: `Preserved locally evolved plugin '${PLUGIN_NAME}' at ${pluginDir} (${localEvolutionReason}); pass --force to overwrite with bundle.` } : {}),
     version: bundlePackageVersion(),
     sha256: bundleHash,
     disk_sha256: actionStatus === 'kept' ? (diskHash ?? bundleHash) : bundleHash,
@@ -480,47 +556,56 @@ export function applyPluginTargets(
   scope: InstallScope,
   hostsToInstall: InstallHost[],
   selectedSkills: string[],
-  options: { upgrade?: boolean; force?: boolean },
+  options: { upgrade?: boolean; force?: boolean; preserveExistingSkills?: boolean },
 ) {
   const filePath = manifestPath(root, scope);
   const manifest = readManifest(filePath);
   const pluginsRecord: Record<string, PluginManifestRecord> = { ...(manifest.plugins ?? {}) };
   const now = new Date().toISOString();
   const instructionGroups = new Map<string, { base: string; labels: string[] }>();
+  const shipped = shippedSkills();
 
   const targetResults = hostsToInstall.map(host => {
     const resolved = resolvePluginTarget(root, scope, host);
-    const result = installPluginBundleDir(resolved.pluginDir, resolved.installBase, host, selectedSkills, {
+    const key = resolve(resolved.pluginDir);
+    const prev = pluginsRecord[key];
+    const effectiveSkills = options.preserveExistingSkills && hasPluginManifest(resolved.pluginDir)
+      ? selectSkills(shipped, [...existingPluginShippedSkills(resolved.pluginDir, prev, shipped), ...selectedSkills])
+      : selectedSkills;
+    const result = installPluginBundleDir(resolved.pluginDir, resolved.installBase, host, effectiveSkills, {
       upgrade: options.upgrade,
       force: options.force,
+      existingRecord: prev,
     });
-    if (host === 'claude' && resolved.marketplacePath && resolved.marketplaceRelPath) {
-      validateInstallDirectory(resolved.installBase, dirname(resolved.marketplacePath), 'Marketplace');
-      writeJsonAtomic(resolved.marketplacePath, buildClaudeMarketplaceManifest(resolved.marketplaceRelPath, result.version));
-    } else if (host === 'codex' && resolved.marketplacePath && resolved.marketplaceRelPath) {
-      validateInstallDirectory(resolved.installBase, dirname(resolved.marketplacePath), 'Marketplace');
-      upsertCodexMarketplace(resolved.marketplacePath, resolved.marketplaceRelPath);
+    if (!result.preserved) {
+      if (host === 'claude' && resolved.marketplacePath && resolved.marketplaceRelPath) {
+        validateInstallDirectory(resolved.installBase, dirname(resolved.marketplacePath), 'Marketplace');
+        writeJsonAtomic(resolved.marketplacePath, buildClaudeMarketplaceManifest(resolved.marketplaceRelPath, result.version));
+      } else if (host === 'codex' && resolved.marketplacePath && resolved.marketplaceRelPath) {
+        validateInstallDirectory(resolved.installBase, dirname(resolved.marketplacePath), 'Marketplace');
+        upsertCodexMarketplace(resolved.marketplacePath, resolved.marketplaceRelPath);
+      }
     }
     if (resolved.instructions && resolved.skillsLabel) {
       const entry = instructionGroups.get(resolved.instructions) ?? { base: resolved.installBase, labels: [] };
       entry.labels.push(resolved.skillsLabel);
       instructionGroups.set(resolved.instructions, entry);
     }
-    const key = resolve(resolved.pluginDir);
-    const prev = pluginsRecord[key];
-    pluginsRecord[key] = {
-      scope,
-      host,
-      plugin_dir: resolved.pluginDir,
-      ...(resolved.marketplacePath ? { marketplace_path: resolved.marketplacePath } : {}),
-      ...(resolved.instructions ? { instructions: resolved.instructions } : {}),
-      version: result.version,
-      sha256: result.disk_sha256,
-      skills: result.skills,
-      agents: result.agents,
-      installed_at: prev?.installed_at ?? now,
-      updated_at: now,
-    };
+    if (!result.preserved) {
+      pluginsRecord[key] = {
+        scope,
+        host,
+        plugin_dir: resolved.pluginDir,
+        ...(resolved.marketplacePath ? { marketplace_path: resolved.marketplacePath } : {}),
+        ...(resolved.instructions ? { instructions: resolved.instructions } : {}),
+        version: result.version,
+        sha256: result.disk_sha256,
+        skills: result.skills,
+        agents: result.agents,
+        installed_at: prev?.installed_at ?? now,
+        updated_at: now,
+      };
+    }
     return {
       host,
       plugin_dir: resolved.pluginDir,
@@ -532,7 +617,10 @@ export function applyPluginTargets(
   });
 
   for (const [instructionsPath, group] of instructionGroups) {
-    provisionInstructions(instructionsPath, group.labels, group.base);
+    const labels = activeInstructionLabels(root, scope, instructionsPath, group.labels);
+    if (labels.length > 0) {
+      provisionInstructions(instructionsPath, labels, group.base);
+    }
   }
   manifest.plugins = pluginsRecord;
   writeManifest(filePath, manifest);
@@ -609,12 +697,22 @@ export function pluginStatus(root: string, options: { scope?: InstallScope; host
     const onDisk = hasPluginManifest(resolved.pluginDir);
     const bundleHash = pluginBundleSha256(host, selectedSkills, agents);
     const diskHash = onDisk ? directorySha256(resolved.pluginDir) : undefined;
-    const status = !onDisk ? ('not_installed' as const) : diskHash === bundleHash ? ('up_to_date' as const) : ('outdated' as const);
+    const localEvolutionReason = onDisk
+      ? detectPluginLocalEvolution(resolved.pluginDir, bundleHash, diskHash, selectedSkills, record)
+      : undefined;
+    const status = !onDisk
+      ? ('not_installed' as const)
+      : diskHash === bundleHash
+        ? ('up_to_date' as const)
+        : localEvolutionReason
+          ? ('locally_modified' as const)
+          : ('outdated' as const);
     return {
       host,
       plugin_dir: resolved.pluginDir,
       ...(resolved.marketplacePath ? { marketplace_path: resolved.marketplacePath } : {}),
       status,
+      ...(localEvolutionReason ? { local_evolution_reason: localEvolutionReason } : {}),
       on_disk: onDisk,
       manifest_recorded: Boolean(record),
       bundle_version: bundlePackageVersion(),
@@ -634,6 +732,7 @@ export function pluginStatus(root: string, options: { scope?: InstallScope; host
     summary: {
       up_to_date: targets.filter(item => item.status === 'up_to_date').length,
       outdated: targets.filter(item => item.status === 'outdated').length,
+      locally_modified: targets.filter(item => item.status === 'locally_modified').length,
       not_installed: targets.filter(item => item.status === 'not_installed').length,
     },
     targets,

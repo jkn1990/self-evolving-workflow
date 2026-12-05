@@ -94,6 +94,7 @@ test('EW layout and Skill package contracts hold', () => {
   for (const file of [
     orchestrator,
     knowledge,
+    join(project, 'skills', 'ew-knowledge-curate'),
     join(project, 'skills', 'ew-odyssey'),
     join(project, 'skills', 'ew-skill-design'),
     join(project, 'skills', 'ew-swarm'),
@@ -125,7 +126,7 @@ test('EW layout and Skill package contracts hold', () => {
     'workflow-analyzer', 'workflow-roadmapper', 'workflow-planner', 'workflow-collab-planner', 'workflow-plan-checker',
     'workflow-executor', 'workflow-verifier', 'workflow-integration-checker', 'workflow-nyquist-auditor',
     'workflow-reviewer', 'workflow-debugger', 'team-worker',
-    'impeccable-agent', 'impeccable-asset-producer', 'impeccable-documenter',
+    'impeccable-agent', 'impeccable-documenter',
     'impeccable-finish-reviewer', 'impeccable-manual-edit-applier', 'impeccable-motion-reviewer',
   ];
   for (const agentName of requiredAgents) {

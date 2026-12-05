@@ -1301,7 +1301,7 @@ export function syncConfiguredSkillLinks(cwd: string): SkillLinkResult | null {
   }
 }
 
-/** 在 `evolve update` 更新项目源布局后，按各自保存的模式自动刷新已激活的受管宿主链接。 */
+/** 在 `evolve update` 或 `evolve skill sync` 更新项目源布局后，按各自保存的模式自动刷新已激活的受管宿主链接（含其余活跃 worktree 及已安装的本机 Git Hook）。 */
 export function refreshManagedSkillLinksAfterUpdate(root: string): SkillLinkResult | null {
   const gitPaths = tryResolveGitPaths(root);
   if (!gitPaths) return null;
@@ -1314,12 +1314,46 @@ export function refreshManagedSkillLinksAfterUpdate(root: string): SkillLinkResu
     isManagedLinkContainer(join(gitPaths.root, linkHostTargets[host].skills), gitPaths.root, 'skills'),
   );
   if (hasLegacyOnly) return null;
+  const allWorktrees = listActiveWorktreeRoots(gitPaths.root);
+  let primary: SkillLinkResult;
   try {
-    return manageSkillLinksSingleWorktree(gitPaths, 'apply', {
+    primary = manageSkillLinksSingleWorktree(gitPaths, 'apply', {
       host: activeHosts.join(','),
       quiet: true,
-    });
+    }, allWorktrees);
   } catch (error) {
     return errorSkillLinkResult(gitPaths, 'apply', prefs?.mode ?? 'entries', error);
   }
+
+  const selfNorm = normalizePathForCompare(gitPaths.root);
+  const otherWorktrees = allWorktrees.filter(wt => normalizePathForCompare(wt) !== selfNorm);
+  const worktreeResults: SkillLinkResult[] = [];
+  for (const wtRoot of otherWorktrees) {
+    const wtHosts = linkHosts.filter(host => hasManagedLinksInHost(wtRoot, host));
+    if (!wtHosts.length || !resolveSources(wtRoot).skills) continue;
+    try {
+      const wtPaths = resolveGitPaths(wtRoot);
+      worktreeResults.push(manageSkillLinksSingleWorktree(wtPaths, 'apply', {
+        host: wtHosts.join(','),
+        quiet: true,
+      }, allWorktrees));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      primary.warnings.push(`Skipped refreshing worktree ${wtRoot}: ${msg}`);
+    }
+  }
+  if (worktreeResults.length > 0) {
+    primary.worktrees = worktreeResults;
+  }
+
+  if (prefs) {
+    const hookStatus = manageSkillLinkHooksWithPaths(gitPaths, 'status');
+    if (!hookStatus.custom_hooks_path && hookStatus.hooks.some(h => h.status === 'installed')) {
+      const hookResult = manageSkillLinkHooksWithPaths(gitPaths, 'install');
+      if (hookResult.hooks.some(h => h.status === 'installed')) {
+        primary.hook = hookResult;
+      }
+    }
+  }
+  return primary;
 }

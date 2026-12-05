@@ -2,6 +2,24 @@
 
 All notable changes to `self-evolving-workflow` are documented in this file.
 
+## [0.10.0] - 2026-12-05
+
+### 中文说明
+
+- **Evolve Studio 控制台与 SEP-1865 MCP App（`src/mcp-app-server.ts`、`src/panel/*`、`ui/*`、`bin/evolve-mcp.mjs`）**：新增单文件自包含 Preact + TypeScript 控制台 **Evolve Studio**（`dist/app-panel.html`），同时适配 SEP-1865 MCP Apps（仅向模型暴露 3 个 `evolve_open_*` 入口，治理与会话操作工具隔离在 `visibility: ["app"]`，同步配置 `.mcp.json`、`mcp_config.json` 与宿主插件 `mcpServers`）及本地回环 HTTP 控制台（`evolve kb ui`、`evolve session ui`、`evolve kb mcp`），支持候选记忆分诊、基线 SHA 校验的 Wiki `propose -> apply` diff 审批、冲突裁决、CodeGraph 与三层会话追踪。
+- **知识遥测、整理与可扩展导出（`src/knowledge-telemetry.ts`、`src/knowledge-export.ts`、`skills/ew-knowledge-curate/`、`docs/knowledge-telemetry-export.md`）**：新增 `.evolve/telemetry.db` 遥测事实表与 `evolve kb analytics` / `kb conflicts` / `kb lineage` / `kb export` 命令，支持 JSON IR、增量 Markdown 包、Notion 无头同步及 `.evolve/exporters/*.mjs` 自定义插件，并新增 `ew-knowledge-curate` Skill。
+- **双轨 `ew-prototype` 与 `ew-impeccable` 协同（`skills/ew-prototype/`、`skills/ew-impeccable/`、`skills/ew-orchestrate/`、`skills/ew-odyssey/`）**：升级 `ew-prototype`（`session-mode: run`，`v0.2.0`）为 `arch` + `frontend` 双轨原型枢纽并内置离线 UI/架构数据集与纯 Node 工具（`arch-scan.mjs`、`stack-eval.mjs`、`ui-search.mjs`、`proto-commit.mjs`、`proto-preview.mjs`、`validate-tokens.cjs`），收口 `ew-impeccable` 继承上游批准的 `DESIGN.md` / `PRODUCT.md` 契约并清理冗余角色与参考文档。
+- **本地自进化保护与多 Worktree 同步（`src/install/*`）**：为 `evolve update` 增加本地自进化与三方基线分歧保护（覆盖 `project_sync`、本地 learnings、已应用 replay 提交与更高本地版本）及插件局部更新防裁保护，并在更新后自动刷新其余活跃 worktree 的受管软链接与 Git Hook。
+- **验证**：`npm test`（含 `npm run build` 与 `node --test test/*.test.mjs`）`185/185` 通过（0 失败 / 0 跳过）、`npm run test:ew-layout` 通过、`tsc -p ui/tsconfig.json --noEmit` 通过、`node dist/workflow-cli.js skill validate --all --working-tree` `32/32` 通过、`npm pack --dry-run` `617` 个文件（打包 `7.5 MB` / 解包 `16.8 MB`）。
+
+### English Summary
+
+- **Evolve Studio Workbench & SEP-1865 MCP App (`src/mcp-app-server.ts`, `src/panel/*`, `ui/*`, `bin/evolve-mcp.mjs`)**: Added the self-contained **Evolve Studio** UI (`dist/app-panel.html`) supporting both SEP-1865 MCP Apps (3 model-visible `evolve_open_*` entrypoints with CRUD/governance isolated to `visibility: ["app"]`, `.mcp.json`, `mcp_config.json`, and plugin `mcpServers`) and loopback HTTP (`evolve kb ui`, `evolve session ui`, `evolve kb mcp`) for candidate triage, baseline-SHA Wiki `propose -> apply` diffs, conflict resolution, CodeGraph inspection, and three-tier session lineage.
+- **Knowledge Telemetry, Curation & Extensible Export (`src/knowledge-telemetry.ts`, `src/knowledge-export.ts`, `skills/ew-knowledge-curate/`, `docs/knowledge-telemetry-export.md`)**: Added `.evolve/telemetry.db` tracking and `evolve kb analytics`, `kb conflicts`, `kb lineage`, and `kb export` (`json`, `markdown`, headless `notion`, and custom `.evolve/exporters/*.mjs` plugins), together with the new `ew-knowledge-curate` Skill.
+- **Dual-Track `ew-prototype` & `ew-impeccable` Contract Alignment (`skills/ew-prototype/`, `skills/ew-impeccable/`, `skills/ew-orchestrate/`, `skills/ew-odyssey/`)**: Upgraded `ew-prototype` (`session-mode: run`, `v0.2.0`) with `arch` and `frontend` playbooks, offline datasets, and pure Node tools (`arch-scan.mjs`, `stack-eval.mjs`, `ui-search.mjs`, `proto-commit.mjs`, `proto-preview.mjs`, `validate-tokens.cjs`), while scoping `ew-impeccable` to inherit approved `DESIGN.md` / `PRODUCT.md` contracts and pruning redundant roles/playbooks.
+- **Local Evolution Protection & Multi-Worktree Link Sync (`src/install/*`)**: Added `detectLocalSkillEvolution` and 3-way divergence guards to `evolve update`, preserved full Skill sets on partial plugin updates and plugin learnings, and extended post-update refresh to secondary active worktrees and managed Git hooks.
+- **Verification**: `npm test` (`npm run build` + `test/*.test.mjs`) passed `185/185` (0 failed, 0 skipped), `npm run test:ew-layout` passed, `tsc -p ui/tsconfig.json --noEmit` passed, `skill validate --all --working-tree` passed `32/32`, and `npm pack --dry-run` produced `617` files (`7.5 MB` packed / `16.8 MB` unpacked).
+
 ## [0.9.2] - 2026-12-03
 
 ### 中文说明

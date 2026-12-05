@@ -17,7 +17,7 @@ Back-half: `S_GENERALIZE → S_DISCOVER → S_RECORD → END` (see [shared phase
 ## Boundary
 
 **In scope:** Error- and churn-driven structural deepening — turning shallow module clusters and missing seams into deep modules behind clean interfaces with interface-level tests and deterministic boundary guardrails.
-**Out of scope:** Single bug fix with an existing seam → `--mode debug` | Multi-dimension quality fix preserving APIs → `--mode improve` | Feature delivery → `--mode planex` | Formal diff review → `--mode review` | UI optimization → `--mode ui`.
+**Out of scope:** Pre-build stack/topology/spike prototyping → `ew-prototype` (`arch` track) | Single bug fix with an existing seam → `--mode debug` | Multi-dimension quality fix preserving APIs → `--mode improve` | Feature delivery → `--mode planex` | Formal diff review → `--mode review` | UI optimization → `--mode ui`.
 
 ---
 
@@ -110,7 +110,7 @@ S_VERIFY  → S_RECORD      : needs_rework, fix_rounds >= max_fix_rounds (escala
 
 ### Actions
 
-**A_INTAKE extra** — Satisfy Knowledge Gate (`arch`, `debug`, `coding` scope + episodic `error`/`correction` memories). Read `GLOSSARY.md` and `docs/adr/` if present. Capture `session.json.baseline_metrics` (`test_status`, `module_count`, `cycle_count`, `hotspot_files`, `boundary_check`). Write `understanding.md §1`.
+**A_INTAKE extra** — Satisfy Knowledge Gate (`arch`, `debug`, `coding` scope + episodic `error`/`correction` memories). Read `GLOSSARY.md`, `docs/adr/`, and `architecture-decision.json` (if emitted by `ew-prototype`) when present. Capture `session.json.baseline_metrics` (`test_status`, `module_count`, `cycle_count`, `hotspot_files`, `boundary_check`). Write `understanding.md §1`.
 
 **A_SURVEY (Error / Memory / Churn Hotspot Survey)** — Focus strictly on active pain (YAGNI):
 1. Query episodic `error`/`correction` memories and prior `debug` findings where fixes felt fragile or lacked a test seam.

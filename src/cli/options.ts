@@ -25,11 +25,17 @@ export function knowledgeHelp(invocation: 'evolve' = 'evolve') {
   kb delete <id>                           Delete episodic data or propose retiring formal knowledge
   kb init|build|ingest <file>               Initialize, index or ingest knowledge documents
   kb lint                                  Audit knowledge freshness, conflicts and anchors
+  kb analytics                             Summarize query hotspots, hit/read matrix and gaps
+  kb conflicts [resolve <id>]              List or resolve recorded knowledge conflicts
+  kb lineage <id>                          Inspect supersession, merge and promotion lineage
+  kb export                                Export curated knowledge (--target json|markdown|notion|<plugin>)
   kb import [source]                       Preview legacy knowledge migration (--project, --apply)
   kb propose <change.json>                  Stage a governed knowledge change (--evidence)
   kb changes [change-id]                    Inspect staged changes and application receipts
   kb apply <change-id>                      Apply an approved change
   kb config                                Configure external API settings and host hooks (--scope project|global)
+  kb ui                                    Launch local Evolve Studio web workbench (--port, --host, --open)
+  kb mcp                                   Start SEP-1865 MCP App stdio server (also via evolve-mcp)
   kb sync                                  Extract saved host conversations (--host codex|claude|agy|all)
   kb extract <messages.json>               Extract episodic records (--session, --mode chat|code)
   kb reminders [ack [id]]                   List or acknowledge knowledge/evolution reminders
@@ -87,6 +93,19 @@ Options:
   --trace               Include knowledge_reads in the result
   --format <mode>       Output format: json (default) or compact (plain text)
   --verbose             Return full unslimmed debug fields and pretty JSON
+  --supersedes <id>     Mark earlier record(s) superseded (repeatable)
+  --superseded-by <id>  Record successor entry ID when retiring or replacing
+  --promoted-from <id>  Record source episodic/wiki ID(s) when promoting (repeatable)
+  --merged-from <id>    Record merged source entry ID(s) (repeatable)
+  --target <name>       Export target adapter: json (default), markdown, notion, or plugin name
+  --target-profile <id> Sync state profile key for incremental export
+  --out <path>          Output file or directory for export
+  --exporter <file.mjs> Load a custom exporter adapter module
+  --database-id <id>    Target Notion database ID
+  --parent-page-id <id> Parent Notion page ID for auto-creating a database
+  --dry-run             Preview incremental export diff without modifying targets
+  --include-deprecated  Include deprecated/superseded entries in export
+  --list-targets        List built-in and plugin export adapters
   --help                Show this message
 
 Writes default to project; --scope global selects user knowledge. Formal writes use governed proposals.
@@ -202,4 +221,18 @@ export const knowledgeOptions = {
   'no-llm': { type: 'boolean' },
   outcome: { type: 'string' },
   'content-hash': { type: 'string' },
+  'superseded-by': { type: 'string' },
+  'promoted-from': { type: 'string', multiple: true },
+  'merged-from': { type: 'string', multiple: true },
+  target: { type: 'string' },
+  'target-profile': { type: 'string' },
+  out: { type: 'string' },
+  exporter: { type: 'string' },
+  'database-id': { type: 'string' },
+  'parent-page-id': { type: 'string' },
+  'dry-run': { type: 'boolean' },
+  'include-deprecated': { type: 'boolean' },
+  'list-targets': { type: 'boolean' },
+  port: { type: 'string' },
+  open: { type: 'boolean' },
 } as const;

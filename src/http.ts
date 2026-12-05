@@ -19,6 +19,13 @@ function isAllowedOrigin(origin: string): boolean {
 }
 
 /** GET /search or /context with q, scope, limit and optional Wiki/Memory filters. */
+export {
+  assertLoopbackBindHost,
+  createPanelServer,
+  type PanelHttpServerHandle,
+  type PanelHttpServerOptions,
+} from './panel/http-server.js';
+
 export function createSearchServer(sources: SearchSources) {
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');

@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { InputError, NotFoundError, pageOffset, pagination, requireText, searchLimit } from './common.js';
-import type { KnowledgeOutcome, KnowledgeReads } from './knowledge-reads.js';
+import { contentSha256, type KnowledgeOutcome, type KnowledgeReads } from './knowledge-reads.js';
+import {
+  recordLineageEdge, recordQueryAndHits, recordUsageEvent, resolveConflictsForTargets, upsertConflict,
+} from './knowledge-telemetry.js';
 import type { MemoryLifecycleStatus, MemoryRecord, MemoryStore } from './memory.js';
 import { rrfMerge } from './upstream/search-utils.js';
 import { slugify } from './upstream/slug.js';
@@ -21,6 +24,7 @@ export type KnowledgeStatus = 'active' | 'deprecated' | 'needs_review';
 
 export interface KnowledgeLayer {
   scope: KnowledgeLayerScope;
+  root?: string;
   wiki?: Wiki;
   memory?: MemoryStore;
 }
@@ -37,6 +41,8 @@ export interface KnowledgeInput {
   status?: KnowledgeStatus | MemoryLifecycleStatus;
   supersededBy?: string;
   supersedes?: string[];
+  promotedFrom?: string[];
+  mergedFrom?: string[];
   sourceMessageIds?: string[];
   scope?: string[];
   categories?: string[];
@@ -50,6 +56,7 @@ export interface KnowledgeMutationOptions {
   kind?: KnowledgeKind;
   evidence?: string[];
   apply?: boolean;
+  supersededBy?: string;
   knowledgeReads?: KnowledgeReads;
   fromSearchId?: string;
 }
@@ -80,6 +87,9 @@ export interface KnowledgeFilters {
   applyDecay?: boolean;
   trackUsage?: boolean;
   explore?: boolean;
+  telemetrySession?: string;
+  telemetryRunId?: string;
+  telemetryHost?: string;
 }
 
 export interface KnowledgeRecord {
@@ -101,6 +111,9 @@ export interface KnowledgeRecord {
   entryScope?: string[];
   confidence?: WikiConfidence;
   conflictsWith?: string[];
+  supersedes?: string[];
+  promotedFrom?: string[];
+  mergedFrom?: string[];
   path?: string;
   type?: string;
   scene?: string;
@@ -198,6 +211,10 @@ function wikiEntryToRecord(
     ...(page.entry?.scope ? { entryScope: page.entry.scope } : {}),
     ...(page.entry?.confidence ? { confidence: page.entry.confidence } : {}),
     ...(page.entry?.conflictsWith?.length ? { conflictsWith: page.entry.conflictsWith } : {}),
+    ...(page.entry?.supersedes?.length ? { supersedes: page.entry.supersedes } : {}),
+    ...(page.entry?.supersededBy ? { supersededBy: page.entry.supersededBy } : {}),
+    ...(page.entry?.promotedFrom?.length ? { promotedFrom: page.entry.promotedFrom } : {}),
+    ...(page.entry?.mergedFrom?.length ? { mergedFrom: page.entry.mergedFrom } : {}),
     path: page.path,
     ...(extras?.score !== undefined ? { score: extras.score } : {}),
     ...(extras?.hop !== undefined ? { hop: extras.hop } : {}),
@@ -282,6 +299,18 @@ export class KnowledgeStore {
     return this.layers;
   }
 
+  private layerRoot(layer: KnowledgeLayer): string | undefined {
+    return layer.root ?? layer.wiki?.root;
+  }
+
+  getTelemetryRoot(scope: KnowledgeScope = 'local'): string | undefined {
+    for (const layer of this.layersForScope(scope)) {
+      const root = this.layerRoot(layer);
+      if (root) return root;
+    }
+    return undefined;
+  }
+
   private layersForScope(scope: KnowledgeScope = 'local'): KnowledgeLayer[] {
     if (scope === 'project') return this.layers.filter(layer => layer.scope === 'project');
     if (scope === 'global') return this.layers.filter(layer => layer.scope === 'global');
@@ -346,6 +375,40 @@ export class KnowledgeStore {
           .map(item => ({ id: item.id, content: item.content, sources: item.sourceMessageIds })),
         { maxResults: 5 },
       ).filter(item => item.relation !== 'overlap');
+      const tRoot = this.layerRoot(layer);
+      if (tRoot) {
+        for (const oldId of supersededIds) {
+          recordLineageEdge(tRoot, {
+            fromId: saved.id,
+            fromKind: 'memory',
+            toId: oldId,
+            toKind: 'memory',
+            relation: 'supersedes',
+            scope: layer.scope,
+            evidence: saved.sourceMessageIds,
+          });
+          resolveConflictsForTargets(tRoot, {
+            entryIds: [oldId],
+            counterpartId: saved.id,
+            status: 'resolved_superseded',
+            rationale: `Superseded by ${saved.id}`,
+          });
+        }
+        for (const conflict of conflicts) {
+          upsertConflict(tRoot, {
+            leftId: saved.id,
+            rightId: conflict.id,
+            leftKind: 'memory',
+            rightKind: 'memory',
+            scope: layer.scope,
+            relation: conflict.relation,
+            reason: conflict.reason,
+            score: conflict.score,
+            detectedBy: 'kb_add',
+            evidence: [...saved.sourceMessageIds, ...(conflict.sources ?? [])],
+          });
+        }
+      }
       const record = memoryToRecord(saved, layer.scope);
       return conflicts.length ? { ...record, conflicts } : record;
     }
@@ -374,10 +437,31 @@ export class KnowledgeStore {
       ...(input.categories !== undefined ? { categories: input.categories } : {}),
       ...(input.repositories !== undefined ? { repositories: input.repositories } : {}),
       ...(input.keywords !== undefined ? { keywords: input.keywords } : {}),
+      ...(input.supersedes !== undefined ? { supersedes: input.supersedes } : {}),
+      ...(input.supersededBy !== undefined ? { superseded_by: input.supersededBy } : {}),
+      ...(input.promotedFrom !== undefined ? { promoted_from: input.promotedFrom } : {}),
+      ...(input.mergedFrom !== undefined ? { merged_from: input.mergedFrom } : {}),
       body: content,
     };
     const proposed = proposeWikiChange(layer.wiki, draft, evidence);
     const result = options.apply ? applyWikiChange(layer.wiki, proposed.id) : proposed;
+    const tRoot = this.layerRoot(layer);
+    if (tRoot && conflicts.length) {
+      for (const conflict of conflicts) {
+        upsertConflict(tRoot, {
+          leftId: entry,
+          rightId: conflict.id,
+          leftKind: 'wiki',
+          rightKind: 'wiki',
+          scope: layer.scope,
+          relation: conflict.relation,
+          reason: conflict.reason,
+          score: conflict.score,
+          detectedBy: 'kb_add',
+          evidence: [...evidence, ...(conflict.sources ?? [])],
+        });
+      }
+    }
     return conflicts.length ? { ...result, conflicts } : result;
   }
 
@@ -450,8 +534,40 @@ export class KnowledgeStore {
           throw new InputError(`Knowledge ID "${key}" is ambiguous across wiki and memory; specify --kind`);
         }
       }
-      if (wikiRecord) return wikiRecord;
-      if (memoryRecord) return memoryRecord;
+      if (wikiRecord) {
+        const tRoot = this.layerRoot(layer);
+        if (trackUsage && tRoot) {
+          recordUsageEvent(tRoot, {
+            eventType: 'read',
+            knowledgeId: wikiRecord.rawId,
+            storageKind: 'wiki',
+            storageScope: layer.scope,
+            knowledgeKind: wikiRecord.kind,
+            contentSha256: contentSha256(wikiRecord.content),
+            fromSearchId: filters.fromSearchId,
+            sessionId: filters.telemetrySession ?? filters.session,
+            runId: filters.telemetryRunId,
+          });
+        }
+        return wikiRecord;
+      }
+      if (memoryRecord) {
+        const tRoot = this.layerRoot(layer);
+        if (trackUsage && tRoot) {
+          recordUsageEvent(tRoot, {
+            eventType: 'read',
+            knowledgeId: memoryRecord.rawId,
+            storageKind: 'memory',
+            storageScope: layer.scope,
+            knowledgeKind: 'episodic',
+            contentSha256: contentSha256(memoryRecord.content),
+            fromSearchId: filters.fromSearchId,
+            sessionId: filters.telemetrySession ?? filters.session,
+            runId: filters.telemetryRunId,
+          });
+        }
+        return memoryRecord;
+      }
     }
 
     return undefined;
@@ -491,6 +607,10 @@ export class KnowledgeStore {
           ...(input.categories !== undefined ? { categories: input.categories } : {}),
           ...(input.repositories !== undefined ? { repositories: input.repositories } : {}),
           ...(input.keywords !== undefined ? { keywords: input.keywords } : {}),
+          ...(input.supersedes !== undefined ? { supersedes: input.supersedes } : {}),
+          ...(input.supersededBy !== undefined ? { superseded_by: input.supersededBy } : {}),
+          ...(input.promotedFrom !== undefined ? { promoted_from: input.promotedFrom } : {}),
+          ...(input.mergedFrom !== undefined ? { merged_from: input.mergedFrom } : {}),
         };
         const proposed = proposeWikiChange(layer.wiki, draft, evidence);
         return options.apply ? applyWikiChange(layer.wiki, proposed.id) : proposed;
@@ -511,10 +631,28 @@ export class KnowledgeStore {
           ...(sourceMessageIds !== undefined ? { sourceMessageIds } : {}),
         });
         if (!updated) throw new NotFoundError(`Knowledge record not found: ${key}`);
+        const tRoot = this.layerRoot(layer);
         for (const target of input.supersedes ?? []) {
           const resolved = layer.memory.get(target, { trackUsage: false });
           if (resolved && resolved.id !== updated.id) {
             await layer.memory.update(resolved.id, { status: 'superseded', supersededBy: updated.id });
+            if (tRoot) {
+              recordLineageEdge(tRoot, {
+                fromId: updated.id,
+                fromKind: 'memory',
+                toId: resolved.id,
+                toKind: 'memory',
+                relation: 'supersedes',
+                scope: layer.scope,
+                evidence: updated.sourceMessageIds,
+              });
+              resolveConflictsForTargets(tRoot, {
+                entryIds: [resolved.id],
+                counterpartId: updated.id,
+                status: 'resolved_superseded',
+                rationale: `Superseded by ${updated.id}`,
+              });
+            }
           }
         }
         return memoryToRecord(updated, layer.scope);
@@ -544,7 +682,11 @@ export class KnowledgeStore {
       if (existingWiki && layer.wiki && (options.kind === undefined || (existingWiki.entry?.mode ?? 'reference') === options.kind)
         && (!existingMemory || options.kind !== undefined || exactWiki)) {
         const evidence = options.evidence ?? [];
-        const proposed = proposeWikiChange(layer.wiki, { operation: 'retire', entry: existingWiki.id }, evidence);
+        const proposed = proposeWikiChange(layer.wiki, {
+          operation: 'retire',
+          entry: existingWiki.id,
+          ...(options.supersededBy ? { superseded_by: options.supersededBy } : {}),
+        }, evidence);
         return options.apply ? applyWikiChange(layer.wiki, proposed.id) : proposed;
       }
 
@@ -683,16 +825,84 @@ export class KnowledgeStore {
     }
   }
 
-  recordFeedback(id: string, outcome: KnowledgeOutcome, scope: KnowledgeScope = 'local'): boolean {
+  recordFeedback(
+    id: string,
+    outcome: KnowledgeOutcome,
+    scope: KnowledgeScope = 'local',
+    details?: { contentSha256?: string; evidence?: readonly string[]; sessionId?: string; runId?: string; fromSearchId?: string },
+  ): boolean {
     for (const layer of this.layersForScope(scope)) {
+      const tRoot = this.layerRoot(layer);
       const wikiEntry = layer.wiki?.hasWiki() ? layer.wiki.getEntry(id, { trackUsage: false }) : null;
       if (wikiEntry && layer.wiki) {
         layer.wiki.recordFeedback(wikiEntry.id, outcome, wikiEntry.body, wikiEntry.updatedAt);
+        if (tRoot) {
+          recordUsageEvent(tRoot, {
+            eventType: 'feedback',
+            knowledgeId: wikiEntry.id,
+            storageKind: 'wiki',
+            storageScope: layer.scope,
+            knowledgeKind: wikiEntry.entry?.mode ?? 'reference',
+            contentSha256: details?.contentSha256 ?? contentSha256(wikiEntry.body),
+            fromSearchId: details?.fromSearchId,
+            outcome,
+            evidence: details?.evidence,
+            sessionId: details?.sessionId,
+            runId: details?.runId,
+          });
+          if (outcome === 'conflict') {
+            upsertConflict(tRoot, {
+              leftId: wikiEntry.id,
+              rightId: '',
+              leftKind: 'wiki',
+              rightKind: 'evidence',
+              scope: layer.scope,
+              relation: 'feedback_conflict',
+              reason: details?.evidence?.length
+                ? `Feedback conflict: ${details.evidence.join('; ')}`
+                : 'Reported conflict feedback during execution',
+              detectedBy: 'kb_feedback',
+              status: 'open',
+              evidence: details?.evidence,
+            });
+          }
+        }
         return true;
       }
       const memRecord = layer.memory?.get(id, { trackUsage: false });
       if (memRecord && layer.memory) {
         layer.memory.recordFeedback(memRecord.id, outcome);
+        if (tRoot) {
+          recordUsageEvent(tRoot, {
+            eventType: 'feedback',
+            knowledgeId: memRecord.id,
+            storageKind: 'memory',
+            storageScope: layer.scope,
+            knowledgeKind: 'episodic',
+            contentSha256: details?.contentSha256 ?? contentSha256(memRecord.content),
+            fromSearchId: details?.fromSearchId,
+            outcome,
+            evidence: details?.evidence,
+            sessionId: details?.sessionId,
+            runId: details?.runId,
+          });
+          if (outcome === 'conflict') {
+            upsertConflict(tRoot, {
+              leftId: memRecord.id,
+              rightId: '',
+              leftKind: 'memory',
+              rightKind: 'evidence',
+              scope: layer.scope,
+              relation: 'feedback_conflict',
+              reason: details?.evidence?.length
+                ? `Feedback conflict: ${details.evidence.join('; ')}`
+                : 'Reported conflict feedback during execution',
+              detectedBy: 'kb_feedback',
+              status: 'open',
+              evidence: details?.evidence,
+            });
+          }
+        }
         return true;
       }
     }
@@ -917,8 +1127,37 @@ export class KnowledgeStore {
       : fused;
 
     const results = ranked.slice(offset, offset + limit);
-    if (filters.trackUsage !== false && results.length > 0) {
-      this.recordHits(results);
+    if (filters.trackUsage !== false) {
+      if (results.length > 0) this.recordHits(results);
+      const tRoot = this.getTelemetryRoot(filters.scope ?? 'local');
+      if (tRoot) {
+        recordQueryAndHits(tRoot, {
+          command: 'kb_search',
+          scope: filters.scope ?? 'local',
+          query: text,
+          filters: {
+            ...lookupFilters,
+            ...(filters.kind ? { kind: filters.kind } : {}),
+            ...(filters.type ? { type: filters.type } : {}),
+            ...(episodicScene ? { scene: episodicScene } : {}),
+            ...(filters.session ? { session: filters.session } : {}),
+            page,
+            limit,
+          },
+          returnedItems: results.map(item => ({
+            id: item.id,
+            raw_id: item.rawId,
+            kind: item.kind,
+            storage_kind: item.storageKind,
+            scope: item.scope,
+            score: item.score,
+          })),
+          sessionId: filters.telemetrySession ?? filters.session,
+          runId: filters.telemetryRunId,
+          host: filters.telemetryHost,
+          ...(filters.nowMs !== undefined ? { now: new Date(filters.nowMs).toISOString() } : {}),
+        });
+      }
     }
 
     return {

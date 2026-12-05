@@ -1,0 +1,350 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T06:50:00Z",
+  "title": "Design System: Evolve Studio",
+  "extensions": {
+    "colorMeta": {
+      "provenance-cyan": {
+        "role": "primary",
+        "displayName": "Provenance Cyan",
+        "canonical": "#38BDF8",
+        "tonalRamp": ["oklch(18% 0.04 237)", "oklch(28% 0.08 237)", "oklch(40% 0.12 237)", "oklch(54% 0.14 237)", "oklch(68% 0.15 237)", "oklch(76% 0.14 237)", "oklch(87% 0.09 237)", "oklch(95% 0.03 237)"]
+      },
+      "cerulean-accent": {
+        "role": "primary",
+        "displayName": "Cerulean Accent",
+        "canonical": "#0284C7",
+        "tonalRamp": ["oklch(18% 0.05 242)", "oklch(30% 0.10 242)", "oklch(44% 0.14 242)", "oklch(58% 0.16 242)", "oklch(68% 0.14 242)", "oklch(78% 0.10 242)", "oklch(88% 0.06 242)", "oklch(95% 0.02 242)"]
+      },
+      "cerulean-wash": {
+        "role": "primary",
+        "displayName": "Cerulean Wash",
+        "canonical": "#E0F2FE",
+        "tonalRamp": ["oklch(18% 0.03 234)", "oklch(30% 0.06 234)", "oklch(44% 0.09 234)", "oklch(58% 0.10 234)", "oklch(72% 0.08 234)", "oklch(84% 0.06 234)", "oklch(92% 0.04 234)", "oklch(96% 0.02 234)"]
+      },
+      "cerulean-ink": {
+        "role": "primary",
+        "displayName": "Cerulean Ink",
+        "canonical": "#075985",
+        "tonalRamp": ["oklch(18% 0.05 243)", "oklch(28% 0.09 243)", "oklch(42% 0.12 243)", "oklch(55% 0.13 243)", "oklch(68% 0.11 243)", "oklch(80% 0.08 243)", "oklch(90% 0.04 243)", "oklch(96% 0.02 243)"]
+      },
+      "rail-emerald": {
+        "role": "secondary",
+        "displayName": "Rail Emerald",
+        "canonical": "#34D399",
+        "tonalRamp": ["oklch(18% 0.04 162)", "oklch(30% 0.09 162)", "oklch(44% 0.13 162)", "oklch(58% 0.15 162)", "oklch(72% 0.15 162)", "oklch(80% 0.14 162)", "oklch(89% 0.08 162)", "oklch(96% 0.03 162)"]
+      },
+      "applied-emerald": {
+        "role": "secondary",
+        "displayName": "Applied Emerald",
+        "canonical": "#059669",
+        "tonalRamp": ["oklch(18% 0.05 163)", "oklch(30% 0.09 163)", "oklch(44% 0.13 163)", "oklch(58% 0.15 163)", "oklch(70% 0.13 163)", "oklch(82% 0.09 163)", "oklch(90% 0.05 163)", "oklch(96% 0.02 163)"]
+      },
+      "emerald-wash": {
+        "role": "secondary",
+        "displayName": "Emerald Wash",
+        "canonical": "#ECFDF5",
+        "tonalRamp": ["oklch(18% 0.03 156)", "oklch(30% 0.06 156)", "oklch(44% 0.08 156)", "oklch(58% 0.09 156)", "oklch(72% 0.07 156)", "oklch(84% 0.05 156)", "oklch(93% 0.03 156)", "oklch(97% 0.02 156)"]
+      },
+      "emerald-ink": {
+        "role": "secondary",
+        "displayName": "Emerald Ink",
+        "canonical": "#065F46",
+        "tonalRamp": ["oklch(18% 0.05 165)", "oklch(30% 0.08 165)", "oklch(42% 0.10 165)", "oklch(56% 0.11 165)", "oklch(68% 0.09 165)", "oklch(80% 0.06 165)", "oklch(90% 0.04 165)", "oklch(96% 0.02 165)"]
+      },
+      "staged-amber": {
+        "role": "tertiary",
+        "displayName": "Staged Amber",
+        "canonical": "#D97706",
+        "tonalRamp": ["oklch(18% 0.05 65)", "oklch(32% 0.10 65)", "oklch(46% 0.14 65)", "oklch(60% 0.16 65)", "oklch(70% 0.16 65)", "oklch(80% 0.13 65)", "oklch(90% 0.08 65)", "oklch(96% 0.03 65)"]
+      },
+      "amber-wash": {
+        "role": "tertiary",
+        "displayName": "Amber Wash",
+        "canonical": "#FEF3C7",
+        "tonalRamp": ["oklch(18% 0.03 92)", "oklch(32% 0.06 92)", "oklch(46% 0.09 92)", "oklch(60% 0.11 92)", "oklch(74% 0.10 92)", "oklch(86% 0.08 92)", "oklch(93% 0.06 92)", "oklch(97% 0.03 92)"]
+      },
+      "amber-ink": {
+        "role": "tertiary",
+        "displayName": "Amber Ink",
+        "canonical": "#92400E",
+        "tonalRamp": ["oklch(18% 0.05 58)", "oklch(30% 0.09 58)", "oklch(44% 0.12 58)", "oklch(56% 0.13 58)", "oklch(68% 0.11 58)", "oklch(80% 0.08 58)", "oklch(90% 0.05 58)", "oklch(96% 0.02 58)"]
+      },
+      "rail-warn-amber": {
+        "role": "tertiary",
+        "displayName": "Rail Warn Amber",
+        "canonical": "#FCD34D",
+        "tonalRamp": ["oklch(20% 0.04 89)", "oklch(32% 0.08 89)", "oklch(46% 0.12 89)", "oklch(60% 0.14 89)", "oklch(74% 0.15 89)", "oklch(86% 0.14 89)", "oklch(92% 0.09 89)", "oklch(97% 0.04 89)"]
+      },
+      "conflict-crimson": {
+        "role": "tertiary",
+        "displayName": "Conflict Crimson",
+        "canonical": "#DC2626",
+        "tonalRamp": ["oklch(18% 0.06 27)", "oklch(30% 0.12 27)", "oklch(44% 0.17 27)", "oklch(58% 0.21 27)", "oklch(68% 0.18 27)", "oklch(78% 0.13 27)", "oklch(89% 0.07 27)", "oklch(96% 0.03 27)"]
+      },
+      "crimson-wash": {
+        "role": "tertiary",
+        "displayName": "Crimson Wash",
+        "canonical": "#FEE2E2",
+        "tonalRamp": ["oklch(18% 0.03 21)", "oklch(30% 0.06 21)", "oklch(44% 0.09 21)", "oklch(58% 0.11 21)", "oklch(72% 0.09 21)", "oklch(84% 0.06 21)", "oklch(92% 0.04 21)", "oklch(96% 0.02 21)"]
+      },
+      "crimson-ink": {
+        "role": "tertiary",
+        "displayName": "Crimson Ink",
+        "canonical": "#991B1B",
+        "tonalRamp": ["oklch(18% 0.06 26)", "oklch(30% 0.11 26)", "oklch(42% 0.15 26)", "oklch(54% 0.16 26)", "oklch(68% 0.13 26)", "oklch(80% 0.09 26)", "oklch(90% 0.05 26)", "oklch(96% 0.02 26)"]
+      },
+      "diff-old-wash": {
+        "role": "tertiary",
+        "displayName": "Diff Old Wash",
+        "canonical": "#FEF2F2",
+        "tonalRamp": ["oklch(18% 0.02 20)", "oklch(30% 0.04 20)", "oklch(44% 0.06 20)", "oklch(58% 0.07 20)", "oklch(72% 0.05 20)", "oklch(84% 0.04 20)", "oklch(93% 0.02 20)", "oklch(97% 0.01 20)"]
+      },
+      "rail-slate": {
+        "role": "neutral",
+        "displayName": "Rail Slate",
+        "canonical": "#111827",
+        "tonalRamp": ["oklch(15% 0.02 262)", "oklch(21% 0.03 262)", "oklch(32% 0.03 262)", "oklch(45% 0.03 262)", "oklch(58% 0.02 262)", "oklch(72% 0.02 262)", "oklch(86% 0.01 262)", "oklch(95% 0.005 262)"]
+      },
+      "rail-active-slate": {
+        "role": "neutral",
+        "displayName": "Rail Active Slate",
+        "canonical": "#1E293B",
+        "tonalRamp": ["oklch(16% 0.02 257)", "oklch(28% 0.03 257)", "oklch(40% 0.03 257)", "oklch(52% 0.03 257)", "oklch(65% 0.02 257)", "oklch(77% 0.02 257)", "oklch(88% 0.01 257)", "oklch(95% 0.005 257)"]
+      },
+      "rail-hairline": {
+        "role": "neutral",
+        "displayName": "Rail Hairline",
+        "canonical": "#1F2937",
+        "tonalRamp": ["oklch(16% 0.02 260)", "oklch(28% 0.02 260)", "oklch(40% 0.02 260)", "oklch(52% 0.02 260)", "oklch(65% 0.02 260)", "oklch(77% 0.01 260)", "oklch(88% 0.01 260)", "oklch(95% 0.004 260)"]
+      },
+      "obsidian-ground": {
+        "role": "neutral",
+        "displayName": "Obsidian Ground",
+        "canonical": "#0B111A",
+        "tonalRamp": ["oklch(16% 0.02 258)", "oklch(26% 0.02 258)", "oklch(38% 0.02 258)", "oklch(50% 0.02 258)", "oklch(63% 0.02 258)", "oklch(76% 0.01 258)", "oklch(87% 0.01 258)", "oklch(95% 0.004 258)"]
+      },
+      "linen-canvas": {
+        "role": "neutral",
+        "displayName": "Linen Canvas",
+        "canonical": "#F8FAFC",
+        "tonalRamp": ["oklch(17% 0.01 248)", "oklch(29% 0.01 248)", "oklch(43% 0.01 248)", "oklch(57% 0.01 248)", "oklch(70% 0.01 248)", "oklch(82% 0.01 248)", "oklch(92% 0.005 248)", "oklch(98% 0.003 248)"]
+      },
+      "queue-mist": {
+        "role": "neutral",
+        "displayName": "Queue Mist",
+        "canonical": "#F1F5F9",
+        "tonalRamp": ["oklch(17% 0.01 250)", "oklch(29% 0.01 250)", "oklch(43% 0.01 250)", "oklch(57% 0.01 250)", "oklch(70% 0.01 250)", "oklch(82% 0.01 250)", "oklch(91% 0.007 250)", "oklch(97% 0.004 250)"]
+      },
+      "folio-white": {
+        "role": "neutral",
+        "displayName": "Folio White",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["oklch(16% 0 0)", "oklch(28% 0 0)", "oklch(42% 0 0)", "oklch(56% 0 0)", "oklch(70% 0 0)", "oklch(82% 0 0)", "oklch(92% 0 0)", "oklch(99% 0 0)"]
+      },
+      "selected-sky": {
+        "role": "neutral",
+        "displayName": "Selected Sky",
+        "canonical": "#F0F9FF",
+        "tonalRamp": ["oklch(18% 0.02 232)", "oklch(30% 0.03 232)", "oklch(44% 0.04 232)", "oklch(58% 0.04 232)", "oklch(72% 0.03 232)", "oklch(84% 0.02 232)", "oklch(92% 0.015 232)", "oklch(98% 0.008 232)"]
+      },
+      "ledger-wash": {
+        "role": "neutral",
+        "displayName": "Ledger Wash",
+        "canonical": "#E2E8F0",
+        "tonalRamp": ["oklch(17% 0.015 253)", "oklch(29% 0.02 253)", "oklch(43% 0.02 253)", "oklch(57% 0.02 253)", "oklch(70% 0.02 253)", "oklch(82% 0.015 253)", "oklch(91% 0.01 253)", "oklch(96% 0.005 253)"]
+      },
+      "hairline-slate": {
+        "role": "neutral",
+        "displayName": "Hairline Slate",
+        "canonical": "#CBD5E1",
+        "tonalRamp": ["oklch(17% 0.015 254)", "oklch(29% 0.02 254)", "oklch(43% 0.02 254)", "oklch(57% 0.02 254)", "oklch(70% 0.02 254)", "oklch(81% 0.015 254)", "oklch(90% 0.01 254)", "oklch(96% 0.005 254)"]
+      },
+      "void-slate": {
+        "role": "neutral",
+        "displayName": "Void Slate",
+        "canonical": "#64748B",
+        "tonalRamp": ["oklch(18% 0.02 256)", "oklch(30% 0.03 256)", "oklch(44% 0.04 256)", "oklch(56% 0.04 256)", "oklch(68% 0.03 256)", "oklch(80% 0.02 256)", "oklch(89% 0.01 256)", "oklch(96% 0.005 256)"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#0F172A",
+        "tonalRamp": ["oklch(16% 0.025 259)", "oklch(24% 0.03 259)", "oklch(37% 0.03 259)", "oklch(50% 0.03 259)", "oklch(64% 0.02 259)", "oklch(77% 0.015 259)", "oklch(88% 0.01 259)", "oklch(96% 0.004 259)"]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Ink Secondary",
+        "canonical": "#334155",
+        "tonalRamp": ["oklch(17% 0.02 256)", "oklch(29% 0.03 256)", "oklch(38% 0.03 256)", "oklch(52% 0.03 256)", "oklch(65% 0.02 256)", "oklch(78% 0.015 256)", "oklch(89% 0.01 256)", "oklch(96% 0.004 256)"]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#475569",
+        "tonalRamp": ["oklch(17% 0.02 257)", "oklch(29% 0.025 257)", "oklch(44% 0.03 257)", "oklch(56% 0.025 257)", "oklch(68% 0.02 257)", "oklch(79% 0.015 257)", "oklch(89% 0.01 257)", "oklch(96% 0.004 257)"]
+      },
+      "obsidian-muted": {
+        "role": "neutral",
+        "displayName": "Obsidian Muted",
+        "canonical": "#94A3B8",
+        "tonalRamp": ["oklch(17% 0.015 255)", "oklch(29% 0.02 255)", "oklch(43% 0.025 255)", "oklch(56% 0.025 255)", "oklch(70% 0.025 255)", "oklch(81% 0.015 255)", "oklch(90% 0.01 255)", "oklch(96% 0.004 255)"]
+      }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Headline", "purpose": "Primary inspection folio headings (24px bold, -0.025em tracking)." },
+      "title": { "displayName": "Title", "purpose": "Queue column headers and major inspection section titles (16px bold)." },
+      "body": { "displayName": "Body", "purpose": "Rule prose and candidate bodies constrained to 68ch max-width (14px regular)." },
+      "label": { "displayName": "Label", "purpose": "Status tags, metadata matrix keys, utility bars, and filter toggles (12px semibold)." },
+      "mono": { "displayName": "Monospace Data", "purpose": "SHA-256 hashes, database paths, accession chips, diff lines, and tabular counts (12px tabular-nums)." }
+    },
+    "shadows": [
+      { "name": "none-at-rest", "value": "none", "purpose": "Production ledger panes and controls are flat by default; depth comes from 1px hairlines and surface contrast." },
+      { "name": "selected-inset-ring", "value": "inset 0 0 0 1px #0284C7", "purpose": "Flush 1px inset border marking the active queue item (#38BDF8 in dark mode)." },
+      { "name": "narrow-simulator-frame", "value": "0 12px 32px rgba(15, 23, 42, 0.14)", "purpose": "Ambient shadow framing only the 360px Aux Pane preview wrapper inside desktop viewports." }
+    ],
+    "motion": [
+      { "name": "ease-snap", "value": "cubic-bezier(0.2, 0.8, 0.2, 1)", "purpose": "140ms state transitions on rail buttons, queue rows, accession nodes, and action buttons." },
+      { "name": "arrival-flash", "value": "720ms cubic-bezier(0.2, 0.8, 0.2, 1)", "purpose": "Single-cycle highlight pulse when jumping across Provenance Accession Strip targets." }
+    ],
+    "breakpoints": [
+      { "name": "narrow-aux-pane", "value": "960px", "purpose": "Collapses tri-column workbench to single-column drill-down and swaps left rail for narrow top tab grid (tested to 360px)." },
+      { "name": "desktop-ledger", "value": "1440px", "purpose": "Standard desktop tri-column workbench (236px rail + 356px queue + fluid folio)." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Commits governed apply, proposal staging, or gate approval actions after inspection.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">批准并应用 kb apply</button>",
+      "css": ".ds-btn-primary { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 13px; font-weight: 600; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; border-radius: 0; border: 1px solid #111827; background: #111827; color: #F8FAFC; cursor: pointer; transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-primary:hover { filter: brightness(1.12); } .ds-btn-primary:focus-visible { outline: 2px solid #0284C7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Action Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Reversible ledger actions such as deferring staged items, refreshing indexes, or dismissing notices.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">保留暂存 / 延期</button>",
+      "css": ".ds-btn-secondary { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 13px; font-weight: 600; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; border-radius: 0; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; cursor: pointer; transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-secondary:hover { background: #E2E8F0; } .ds-btn-secondary:focus-visible { outline: 2px solid #0284C7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Action Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Escalates blocked runs or closes isolated agent worktrees.",
+      "html": "<button type=\"button\" class=\"ds-btn-danger\">升级挂起 (escalate)</button>",
+      "css": ".ds-btn-danger { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 13px; font-weight: 600; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; border-radius: 0; border: 1px solid #DC2626; background: #FEE2E2; color: #991B1B; cursor: pointer; transition: filter 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-btn-danger:hover { filter: brightness(0.95); } .ds-btn-danger:focus-visible { outline: 2px solid #0284C7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Queue Search Input",
+      "kind": "input",
+      "refersTo": "input-search",
+      "description": "Monospace ID and keyword filter field seated inside the triage column header.",
+      "html": "<input type=\"text\" class=\"ds-input-search\" value=\"entries/release-guide\" aria-label=\"筛选 ID 或关键词\" />",
+      "css": ".ds-input-search { width: 100%; max-width: 280px; padding: 6px 10px; font-size: 13px; font-family: ui-monospace, \"Cascadia Mono\", Consolas, Menlo, monospace; background: #F8FAFC; color: #0F172A; caret-color: #0284C7; border: 1px solid #CBD5E1; border-radius: 0; transition: border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-input-search:hover { border-color: #64748B; } .ds-input-search:focus-visible { outline: 2px solid #0284C7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Left Navigation Rail Item",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Deep slate workspace navigation row with 2px cyan active spine and tabular count badge.",
+      "html": "<nav class=\"ds-nav-rail\"><button type=\"button\" class=\"ds-nav-btn\" aria-current=\"page\"><span class=\"ds-nav-left\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2.5 4h11M2.5 8h7M2.5 12h5\"/><circle cx=\"12.5\" cy=\"10.5\" r=\"2.2\"/></svg><span>治理待审</span></span><span class=\"ds-nav-count ds-warn\">03</span></button><button type=\"button\" class=\"ds-nav-btn\"><span class=\"ds-nav-left\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 2.5h7.5l2.5 2.5v8.5H3V2.5z\"/><path d=\"M10.5 2.5V5H13\"/><path d=\"M5.5 8h5M5.5 10.5h3.5\"/></svg><span>知识库 Wiki &amp; 记忆</span></span><span class=\"ds-nav-count\">06</span></button></nav>",
+      "css": ".ds-nav-rail { width: 236px; background: #111827; padding: 8px 0; display: flex; flex-direction: column; gap: 2px; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; } .ds-nav-btn { position: relative; appearance: none; width: 100%; border: 0; border-top: 1px solid transparent; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; color: #CBD5E1; padding: 9px 14px; font-size: 13px; font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-nav-btn:hover { background: rgba(255, 255, 255, 0.06); color: #F8FAFC; } .ds-nav-btn:focus-visible { outline: 2px solid #38BDF8; outline-offset: -2px; } .ds-nav-btn[aria-current=\"page\"] { background: #1E293B; border-top-color: #334155; border-bottom-color: #334155; color: #FFFFFF; font-weight: 600; } .ds-nav-btn[aria-current=\"page\"]::before { content: \"\"; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: #38BDF8; } .ds-nav-left { display: inline-flex; align-items: center; gap: 8px; } .ds-nav-count { font-family: ui-monospace, \"Cascadia Mono\", Consolas, Menlo, monospace; font-variant-numeric: tabular-nums; font-size: 12px; padding: 1px 6px; border-radius: 0; background: #0B111A; border: 1px solid #334155; color: #38BDF8; } .ds-nav-count.ds-warn { color: #FCD34D; }"
+    },
+    {
+      "name": "Governance Tags & Archival Stamp",
+      "kind": "chip",
+      "refersTo": "archival-stamp",
+      "description": "Sharp 0px governance status badges paired with double-bordered VOID / SUPERSEDED archival classification stamps.",
+      "html": "<div class=\"ds-tag-row\"><span class=\"ds-tag ds-tag-warn\">暂存 DIFF</span><span class=\"ds-tag ds-tag-err\">未决冲突</span><span class=\"ds-tag ds-tag-ok\">已应用 APPLIED</span><span class=\"ds-tag ds-tag-info\">高度重叠</span><span class=\"ds-stamp-void\">VOID / SUPERSEDED</span></div>",
+      "css": ".ds-tag-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; } .ds-tag { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; line-height: 1.3; padding: 2px 7px; border-radius: 0; border: 1px solid; white-space: nowrap; } .ds-tag-warn { background: #FEF3C7; border-color: #D97706; color: #92400E; } .ds-tag-err { background: #FEE2E2; border-color: #DC2626; color: #991B1B; } .ds-tag-ok { background: #ECFDF5; border-color: #059669; color: #065F46; } .ds-tag-info { background: #E0F2FE; border-color: #0284C7; color: #075985; } .ds-stamp-void { background: #E2E8F0; border: 3px double #64748B; color: #334155; font-family: ui-monospace, \"Cascadia Mono\", Consolas, Menlo, monospace; font-weight: 700; font-size: 12px; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 0; }"
+    },
+    {
+      "name": "Triage Queue Specimen Row",
+      "kind": "card",
+      "refersTo": "queue-item-selected",
+      "description": "Hairline-separated triage index row shifting from #F1F5F9 to #FFFFFF with a 1px inset cerulean outline when selected.",
+      "html": "<div class=\"ds-queue-stack\"><button type=\"button\" class=\"ds-q-item\" aria-selected=\"true\"><div class=\"ds-q-top\"><span class=\"ds-q-tag\">暂存 DIFF</span><span class=\"ds-q-meta\">2m 前</span></div><div class=\"ds-q-title\">entries/release-guide 补充插件清单</div><div class=\"ds-q-meta\">change:a8f3c1 · baseline SHA 验证一致</div></button><button type=\"button\" class=\"ds-q-item\" aria-selected=\"false\"><div class=\"ds-q-top\"><span class=\"ds-q-tag ds-err\">未决冲突</span><span class=\"ds-q-meta\">18m 前</span></div><div class=\"ds-q-title\">纯 CLI 沙盒 vs App UI 边界裁决</div><div class=\"ds-q-meta\">cfl-91a4 · memory:9f762f52 vs entries/app-plugin</div></button></div>",
+      "css": ".ds-queue-stack { width: 320px; border: 1px solid #CBD5E1; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; } .ds-q-item { appearance: none; width: 100%; text-align: left; border: 0; border-bottom: 1px solid #CBD5E1; background: #F1F5F9; color: #0F172A; padding: 13px 16px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; border-radius: 0; transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-q-item:last-child { border-bottom: 0; } .ds-q-item:hover { background: #E2E8F0; } .ds-q-item:focus-visible { outline: 2px solid #0284C7; outline-offset: -2px; } .ds-q-item[aria-selected=\"true\"] { background: #FFFFFF; box-shadow: inset 0 0 0 1px #0284C7; } .ds-q-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-q-tag { font-size: 12px; font-weight: 600; padding: 2px 7px; border: 1px solid #D97706; background: #FEF3C7; color: #92400E; } .ds-q-tag.ds-err { border-color: #DC2626; background: #FEE2E2; color: #991B1B; } .ds-q-title { font-size: 14px; font-weight: 600; line-height: 1.35; } .ds-q-meta { font-size: 12px; color: #475569; font-family: ui-monospace, \"Cascadia Mono\", Consolas, Menlo, monospace; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Provenance Accession Strip",
+      "kind": "custom",
+      "refersTo": "accession-node-active",
+      "description": "Continuous clickable lineage bar linking Host Turn, Workflow Run, Staged Change, and Wiki Target.",
+      "html": "<div class=\"ds-accession-strip\"><span class=\"ds-acc-label\">溯源链</span><button type=\"button\" class=\"ds-acc-btn\">agy:63bb9fe0</button><span aria-hidden=\"true\">/</span><button type=\"button\" class=\"ds-acc-btn\">run-002 (sealed)</button><span aria-hidden=\"true\">/</span><button type=\"button\" class=\"ds-acc-btn ds-active\">change:a8f3c1</button><span aria-hidden=\"true\">/</span><button type=\"button\" class=\"ds-acc-btn\">entries/release-guide</button></div>",
+      "css": ".ds-accession-strip { padding: 10px 16px; background: #F8FAFC; border: 1px solid #CBD5E1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-family: system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif; color: #475569; } .ds-acc-label { font-weight: 600; margin-right: 4px; } .ds-acc-btn { appearance: none; background: #FFFFFF; border: 1px solid #CBD5E1; color: #334155; border-radius: 0; padding: 2px 8px; font-size: 12px; font-family: ui-monospace, \"Cascadia Mono\", Consolas, Menlo, monospace; cursor: pointer; transition: border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms cubic-bezier(0.2, 0.8, 0.2, 1); } .ds-acc-btn:hover { border-color: #0284C7; color: #075985; } .ds-acc-btn:focus-visible { outline: 2px solid #0284C7; outline-offset: 2px; } .ds-acc-btn.ds-active { background: #E0F2FE; border-color: #0284C7; color: #075985; font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Archival Specimen Classification Ledger",
+    "overview": "Evolve Studio frames unverified episodic memories, staged Wiki change diffs, telemetry diagnostics, and three-tier session histories as cataloged specimens moving through a disciplined archival classification ledger. Anchored by a deep slate navigation rail (`#111827`) housing the brand emblem, the working ledger sits on crisp linen (`#F8FAFC`) and paper white (`#FFFFFF`) grounds—adapting to obsidian (`#0B111A`) and slate (`#0F172A`) in dark mode—separated solely by `1px` hairlines.\n\nDensity is compact, technical, and scannable within three seconds: pending governance approvals and active conflicts surface first in the middle queue, while the right inspection folio opens directly onto a continuous clickable provenance strip (`Host Turn -> Run -> Staged Change -> Wiki Target`), baseline SHA-256 verification, Before/After proof diff, and bottom approval controls. Confirmed visual rejections include equal-height SaaS card grids, glowing dark hacker cockpits, decorative glass blur, drop-shadowed floating panels, and monospace used as stylistic costume outside code, hashes, and counts.",
+    "keyCharacteristics": [
+      "Sharp `0px` architectural corners across panes, buttons, tags, and tables paired with continuous `1px` structural hairlines (`#CBD5E1` light / `#1E293B` dark).",
+      "Continuous clickable Provenance Accession Strip linking upstream host conversation turns, workflow runs, staged changes, and Wiki targets.",
+      "Purpose-bound semantic color coding: amber (`#D97706`) for staged/episodic attention, crimson (`#DC2626`) for conflicts and baseline errors, emerald (`#059669` / `#34D399`) for verified SSOT and CodeGraph health, and cyan (`#0284C7` / `#38BDF8`) for active selection and provenance jumps.",
+      "Double-bordered `3px` archival `VOID / SUPERSEDED` stamps and desaturated row typography that retain retired lineage without visual clutter.",
+      "Tabular monospace alignment (`tabular-nums`) for SHA-256 digests, query telemetry, offsets, and double-padded workspace counters."
+    ],
+    "rules": [
+      {
+        "name": "The Semantic Restraint Rule",
+        "body": "Chromatic accents appear strictly as governance status carriers—cyan for selection and provenance, emerald for verified SSOT and CodeGraph health, amber for staged or unverified attention, and crimson for conflicts and baseline errors—never as decorative fills behind entire columns.",
+        "section": "colors"
+      },
+      {
+        "name": "The Archival Retirement Rule",
+        "body": "Superseded or retired records swap to desaturated muted inks (`#475569`) and a `3px double` bordered `VOID / SUPERSEDED` stamp rather than saturated deletion badges, keeping historical lineage scannable without competing with active alerts.",
+        "section": "colors"
+      },
+      {
+        "name": "The Theme-Preserving Rail Rule",
+        "body": "The left navigation rail stays anchored in deep slate (`#111827`) across both light and dark themes, while the triage queue and inspection folio invert between crisp linen/white (`#F8FAFC`/`#FFFFFF`) and obsidian/slate (`#0B111A`/`#0F172A`) with dark-mode low-luminance semantic washes.",
+        "section": "colors"
+      },
+      {
+        "name": "The Data-Only Monospace Rule",
+        "body": "Monospace typography is reserved strictly for machine identifiers, file paths, SHA digests, diff lines, code slices, archival stamps, and numeric counts; prose descriptions and action labels stay in the UI sans face.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Alignment Rule",
+        "body": "Queue counters, telemetry hit rates, baseline offsets, and version tables enforce `tabular-nums` so columns align vertically without horizontal jitter during live updates.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Partition Rule",
+        "body": "Adjacent workbench regions never float inside padded card margins; columns, headers, filters, metadata matrices, and proof panes touch edge-to-edge across continuous `1px` borders.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat Ledger Rule",
+        "body": "Production workspaces use zero drop shadows on panels, rows, buttons, or drawers; hierarchy derives exclusively from surface luminance steps and `1px` structural borders.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Zero-Radius Ledger Rule",
+        "body": "Every interactive control, container, badge, and SVG node keeps sharp `0px` corners so the interface reads as a ruled archival ledger rather than soft rounded cards.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "**Do** separate adjacent workbench columns, headers, metadata cells, and proof diff panes with continuous `1px` structural hairlines (`#CBD5E1` light / `#1E293B` dark) on flat grounds instead of floating shadowed cards.",
+      "**Do** keep `0px` sharp corners across all workspace panels, queue rows, buttons, tags, inputs, and SVG graph nodes, reserving `50%` circles solely for `7px` status dots and `4px` rounding solely for scrollbar thumbs.",
+      "**Do** route cross-layer provenance jumps through the continuous Provenance Accession Strip and confirm navigation targets with a single `720ms` arrival highlight.",
+      "**Do** apply `tabular-nums` monospace typography to all SHA-256 digests, file paths, database anchors, telemetry hit rates, line counts, and rail counters while keeping prose and button labels in the UI sans face.",
+      "**Do** mark retired or superseded records with a `3px double` bordered `VOID / SUPERSEDED` stamp and muted row ink (`#475569`) while preserving their clickable lineage links.",
+      "**Do** collapse the tri-column shell into single-column list/detail drill-down with a `3`-column top workspace bar at `<= 960px` so `360px` Aux Panes operate without horizontal scrolling."
+    ],
+    "donts": [
+      "**Don't** build equal-height SaaS card grids or nest boxed cards inside the triage queue or inspection folio.",
+      "**Don't** add ambient drop shadows, glowing neon halos, or translucent glass fills to panels, buttons, or badges in production workspaces.",
+      "**Don't** replace the deep slate (`#111827`) navigation rail with a light background in light mode or remove its `2px` cyan (`#38BDF8`) active edge spine.",
+      "**Don't** introduce external webfont CDNs or icon-font packages that violate the strict `default-src 'none'` single-file HTML Content Security Policy; inline all `16px` monochrome SVG icons at `1.6` stroke width.",
+      "**Don't** style prose headings or action buttons in monospace as decorative costume; restrict monospace strictly to machine identifiers, code, diffs, hashes, and telemetry data.",
+      "**Don't** allow primary Wiki write approvals (`kb apply`) without displaying the side-by-side Before/After proof diff and baseline SHA-256 verification status directly above the bottom action bar."
+    ]
+  }
+}

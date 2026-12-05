@@ -88,11 +88,15 @@ export interface UpdateOptions {
   plugin?: boolean;
 }
 
+export type SkillRecordSource = 'bundle' | 'project_sync';
+
 export interface SkillInstallStatus {
   name: string;
-  status: 'up_to_date' | 'outdated' | 'not_installed' | 'retired';
+  status: 'up_to_date' | 'outdated' | 'not_installed' | 'retired' | 'locally_modified';
   on_disk: boolean;
   tracked_in_manifest: boolean;
+  source?: SkillRecordSource;
+  local_evolution_reason?: string;
   installed_version?: string;
   bundle_version?: string;
   installed_sha256?: string;
@@ -105,6 +109,7 @@ export interface InstalledSkillRecord {
   sha256: string;
   installed_at: string;
   updated_at: string;
+  source?: SkillRecordSource;
 }
 
 export interface TargetManifestRecord {

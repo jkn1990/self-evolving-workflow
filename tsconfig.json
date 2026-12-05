@@ -5,6 +5,7 @@
     "strict": true,
     "verbatimModuleSyntax": true,
     "declaration": true,
+    "skipLibCheck": true,
     "outDir": "dist",
     "rootDir": "src"
   },

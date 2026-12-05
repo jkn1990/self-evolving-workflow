@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { InputError, RM_RETRY_OPTIONS, sha256Hex, stripBom } from '../common.js';
-import { stageAndSyncDirectory, updateSkillRecord, validateInstallDirectory } from './fs-sync.js';
+import { isSha256Hex, stageAndSyncDirectory, updateSkillRecord, validateInstallDirectory } from './fs-sync.js';
 import { isRegularDirectory } from './link-git.js';
 import { isManagedLinkContainer, isManagedLinkEntry } from './links.js';
 import {
@@ -120,14 +120,16 @@ export function installAgentsToTarget(
   const installed: string[] = [];
   const upgraded: string[] = [];
   const kept: string[] = [];
+  const preserved: string[] = [];
   const pruned: string[] = [];
+  const warnings: string[] = [];
 
   if (!agents.length) {
-    return { agents, agents_dir: agentsDir, installed, upgraded, kept, pruned, records: agentRecords };
+    return { agents, agents_dir: agentsDir, installed, upgraded, kept, preserved, pruned, warnings, records: agentRecords };
   }
 
   if (scope === 'project' && projectRoot && isManagedLinkContainer(agentsDir, projectRoot, 'agents')) {
-    return { agents, agents_dir: agentsDir, installed, upgraded, kept: [...agents], pruned, records: agentRecords };
+    return { agents, agents_dir: agentsDir, installed, upgraded, kept: [...agents], preserved, pruned, warnings, records: agentRecords };
   }
 
   if (resolve(agentsDir) === resolve(agentsSource)) {
@@ -136,7 +138,7 @@ export function installAgentsToTarget(
       kept.push(name);
       updateSkillRecord(agentRecords, name, rendered.version, rendered.sha256, now);
     }
-    return { agents, agents_dir: agentsDir, installed, upgraded, kept, pruned, records: agentRecords };
+    return { agents, agents_dir: agentsDir, installed, upgraded, kept, preserved, pruned, warnings, records: agentRecords };
   }
 
   validateInstallDirectory(installBase, agentsDir, 'Agents');
@@ -157,7 +159,16 @@ export function installAgentsToTarget(
     const exists = Boolean(destInfo);
     const currentDiskHash = destInfo?.isFile() ? sha256Hex(readFileSync(dest)) : undefined;
     const isSameContent = Boolean(currentDiskHash && currentDiskHash === rendered.sha256);
-    const shouldReplace = exists && (options.force || (options.upgrade && !isSameContent));
+    const tracked = agentRecords[name];
+    const isThreeWayDiverged = Boolean(
+      exists
+      && !isSameContent
+      && tracked
+      && isSha256Hex(tracked.sha256)
+      && tracked.sha256 !== rendered.sha256
+      && currentDiskHash !== tracked.sha256,
+    );
+    const shouldReplace = exists && (options.force || (options.upgrade && !isSameContent && !isThreeWayDiverged));
 
     if (!exists || shouldReplace) {
       stageAndSyncDirectory({
@@ -173,7 +184,10 @@ export function installAgentsToTarget(
       updateSkillRecord(agentRecords, name, rendered.version, rendered.sha256, now);
     } else {
       kept.push(name);
-      if (!agentRecords[name]) {
+      if (exists && !options.force && options.upgrade && isThreeWayDiverged) {
+        preserved.push(name);
+        warnings.push(`Preserved locally modified Agent '${name}' (3-way divergence from baseline); pass --force to overwrite with bundle.`);
+      } else if (!agentRecords[name]) {
         updateSkillRecord(agentRecords, name, rendered.version, currentDiskHash!, now);
       }
     }
@@ -197,7 +211,7 @@ export function installAgentsToTarget(
     }
   }
 
-  return { agents, agents_dir: agentsDir, installed, upgraded, kept, pruned, records: agentRecords };
+  return { agents, agents_dir: agentsDir, installed, upgraded, kept, preserved, pruned, warnings, records: agentRecords };
 }
 
 export function targetAgentStatuses(
@@ -233,12 +247,26 @@ export function targetAgentStatuses(
       }];
     }
     const diskHash = sha256Hex(readFileSync(dest));
-    const status = diskHash === rendered.sha256 ? ('up_to_date' as const) : ('outdated' as const);
+    const isThreeWayDiverged = Boolean(
+      diskHash !== rendered.sha256
+      && tracked
+      && isSha256Hex(tracked.sha256)
+      && tracked.sha256 !== rendered.sha256
+      && diskHash !== tracked.sha256,
+    );
+    const status = diskHash === rendered.sha256
+      ? ('up_to_date' as const)
+      : isThreeWayDiverged
+        ? ('locally_modified' as const)
+        : ('outdated' as const);
     return [{
       name,
       status,
       on_disk: true,
       tracked_in_manifest: Boolean(tracked),
+      ...(status === 'locally_modified'
+        ? { local_evolution_reason: 'Modified locally relative to installed bundle baseline (3-way divergence)' }
+        : {}),
       installed_version: tracked?.version ?? rendered.version,
       bundle_version: rendered.version,
       installed_sha256: diskHash,
@@ -266,13 +294,14 @@ export function hasEvolveAgentFiles(
 }
 
 export function summarizeAgentResults(
-  targets: Array<{ agents: { names: string[]; installed: string[]; upgraded: string[]; kept: string[]; pruned: string[] } }>,
+  targets: Array<{ agents: { names: string[]; installed: string[]; upgraded: string[]; kept: string[]; preserved?: string[]; pruned: string[] } }>,
 ) {
   return {
     names: targets[0]?.agents.names ?? [],
     installed: [...new Set(targets.flatMap(item => item.agents.installed))],
     upgraded: [...new Set(targets.flatMap(item => item.agents.upgraded))],
     kept: [...new Set(targets.flatMap(item => item.agents.kept))],
+    preserved: [...new Set(targets.flatMap(item => item.agents.preserved ?? []))],
     pruned: [...new Set(targets.flatMap(item => item.agents.pruned))],
   };
 }
