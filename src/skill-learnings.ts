@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { InputError } from './common.js';
 import { learningIndex, listSkillLearnings, type SkillLearning } from './skill-addition.js';
 import { readEvolveSessions, runOutcome } from './runtime/session-queries.js';
+import { objectStoreEnv } from './skill-snapshot/store.js';
 
 /** learning 数量超过阈值时，应把它们整合进 Skill 正文而不是继续追加。 */
 export const LEARNING_LIMITS = { inline: 3, total: 8 } as const;
@@ -55,7 +56,7 @@ export function skillLearningUsage(root: string, entry: string) {
     const key = `${commit}:${path}`;
     if (!snapshots.has(key)) {
       try {
-        snapshots.set(key, execFileSync('git', ['show', key], { cwd: top, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
+        snapshots.set(key, execFileSync('git', ['show', key], { cwd: top, env: objectStoreEnv(top), encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
       } catch {
         snapshots.set(key, undefined);
       }
