@@ -5,6 +5,8 @@ import { parseDocument } from 'yaml';
 import { InputError, requireText, sha256Hex, sha256Prefixed, stripBom } from './common.js';
 import { isWikiCategory, type WikiCategory } from './wiki-entry.js';
 import { historicalWorkflowName, odysseyModes, orchestrationSteps, workflowName } from './workflow-names.js';
+import { objectStoreEnv } from './skill-snapshot/store.js';
+import { resolveBindingCommit } from './skill-snapshot/resolve.js';
 
 export interface ArtifactType {
   kind: string;
@@ -102,7 +104,7 @@ export function workflowHash(bytes: Buffer | string) {
 
 function git(root: string, ...args: string[]): Buffer {
   try {
-    return execFileSync('git', args, { cwd: root, windowsHide: true, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync('git', args, { cwd: root, env: objectStoreEnv(root), windowsHide: true, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     throw new InputError('Git could not read the workflow revision or path: ' + args.slice(1).join(' '), { cause: error });
   }
@@ -150,6 +152,7 @@ function readBlobsBatch(root: string, cache: CommitCache, oids: string[]): void 
   try {
     out = execFileSync('git', ['cat-file', '--batch'], {
       cwd: root,
+      env: objectStoreEnv(root),
       input: Buffer.from(missing.join('\n') + '\n', 'utf8'),
       windowsHide: true,
       maxBuffer: 64 * 1024 * 1024,
@@ -338,7 +341,7 @@ function parseProfileTags(value: unknown): string[] | undefined {
   return undefined;
 }
 
-export function bindWorkflowSkill(root: string, command: string, commit = workflowHead(root)): WorkflowSkill {
+export function bindWorkflowSkill(root: string, command: string, commit = resolveBindingCommit(root, projectSkillRoots)): WorkflowSkill {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(command) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
     throw new InputError('Invalid Skill command or Git commit');
   }
