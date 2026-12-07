@@ -15,6 +15,7 @@ export {
 export {
   AGENT_MEMORY_PROMPT_VERSION,
   buildCloseoutHarvestPrompt,
+  buildFuzzyConsolidatePrompt,
   buildSessionSignalPrompt,
   buildWikiMergePrompt,
   buildWikiRelationPrompt,
@@ -40,7 +41,36 @@ export {
   type SkillDesignTask,
 } from './skill-design.js';
 export type { WikiIngestOptions } from './wiki-ingest.js';
-export { MemoryStore, type MemoryInput, type MemoryLifecycleStatus, type MemoryRecord, type MemorySearchOptions, type MemoryStoreOptions, type ConversationMessage, type MemorySource } from './memory.js';
+export {
+  MemoryStore,
+  type MemoryClusterRecord,
+  type MemoryFuzzyMemberRecord,
+  type MemoryFuzzyMemberState,
+  type MemoryInput,
+  type MemoryLifecycleStatus,
+  type MemoryRecord,
+  type MemoryRecordKind,
+  type MemorySearchOptions,
+  type MemoryStoreOptions,
+  type MemorySynthesisMode,
+  type MemoryTier,
+  type MemoryTierPromotionEvent,
+  type MemoryTopicSummary,
+  type ConversationMessage,
+  type MemorySource,
+} from './memory.js';
+export {
+  classifyMemoryDynamic,
+  consolidateMemories,
+  maybeAutoConsolidate,
+  renderConsolidateCompact,
+  type AutoConsolidateOptions,
+  type AutoConsolidateResult,
+  type ConsolidateMemoriesOptions,
+  type ConsolidateMemoriesReport,
+  type ConsolidatedFuzzyAction,
+  type ConsolidationMode,
+} from './memory-consolidate.js';
 export {
   context,
   prioritizeMemoryHits,
@@ -69,14 +99,21 @@ export {
 } from './knowledge-reads.js';
 export {
   DEFAULT_DECAY_CONFIG,
+  DEFAULT_TIER_CONFIG,
   applyBoundedExploration,
   computeDecayFactor,
+  computeTierCooldownUntil,
+  computeTierWeight,
   computeUsageConcentration,
   computeUsageContentHash,
+  evaluateAtomicTierAction,
   isStaleDecayFactor,
+  isTierCooldownActive,
+  type AtomicTierAction,
   type KnowledgeDecayConfig,
   type KnowledgeDecayKind,
   type KnowledgeUsageRecord,
+  type MemoryTierConfig,
   type UsageConcentration,
 } from './knowledge-decay.js';
 export {

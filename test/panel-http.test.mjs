@@ -1,10 +1,17 @@
+import { spawn } from 'node:child_process';
 import { strict as assert } from 'node:assert';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { RM_RETRY_OPTIONS } from '../dist/common.js';
-import { createPanelServer } from '../dist/http.js';
+import {
+  createPanelServer,
+  PANEL_API_CAPABILITIES,
+  PANEL_API_VERSION,
+  PANEL_TOKEN_ENV,
+} from '../dist/http.js';
 import { WorkflowStore } from '../dist/workflow-runtime.js';
 import { fixture } from './evolve-workflow-support.mjs';
 
@@ -227,4 +234,184 @@ test('createPanelServer supports full KB CRUD, governed Wiki diff/CAS apply, wor
     }),
   });
   assert.equal(decided.status, 200, decided.raw);
+
+  // 5. Read-only CodeGraph overview endpoint
+  const codeOverview = await apiJson(url, token, '/api/v1/code/overview');
+  assert.equal(codeOverview.status, 200);
+  assert.equal(codeOverview.body.indexed, false);
+  assert.deepEqual(codeOverview.body.stats, { files: 0, symbols: 0, edges: 0 });
+  assert.deepEqual(codeOverview.body.hubs, []);
+  assert.deepEqual(codeOverview.body.fileEdges, []);
+});
+
+test('createPanelServer supports caller-provided token and exposes versioned health contract', async t => {
+  const root = await tempDir(t);
+  const globalRoot = await tempDir(t);
+
+  assert.throws(
+    () => createPanelServer(root, { host: '127.0.0.1', port: 0, globalRoot, token: 'too-short' }),
+    /32-256/,
+  );
+  assert.throws(
+    () => createPanelServer(root, { host: '127.0.0.1', port: 0, globalRoot, token: `${'a'.repeat(32)} with space` }),
+    /32-256/,
+  );
+
+  const customToken = 'evolve_external_host_token_0123456789abcdef';
+  const handle = createPanelServer(root, { host: '127.0.0.1', port: 0, globalRoot, token: customToken });
+  const started = await handle.start();
+  t.after(() => handle.close());
+
+  assert.equal(started.token, customToken);
+
+  const unauthHealth = await fetch(`${started.url}/api/v1/health`);
+  assert.equal(unauthHealth.status, 401);
+
+  const health = await apiJson(started.url, customToken, '/api/v1/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.body.ok, true);
+  assert.equal(health.body.apiVersion, PANEL_API_VERSION);
+  assert.deepEqual(health.body.capabilities, [...PANEL_API_CAPABILITIES]);
+});
+
+test('kb ui CLI accepts EVOLVE_PANEL_TOKEN without leaking token to stdout', async t => {
+  const root = await tempDir(t);
+  const envToken = 'orca_worker_secret_token_0123456789abcdef';
+  const child = spawn(
+    process.execPath,
+    ['dist/workflow-cli.js', 'kb', 'ui', '--root', root, '--port', '0', '--format', 'json'],
+    {
+      cwd: process.cwd(),
+      env: { ...process.env, [PANEL_TOKEN_ENV]: envToken },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  );
+  t.after(() => {
+    if (!child.killed && child.exitCode === null) {
+      child.kill();
+    }
+  });
+
+  const stdoutText = await new Promise((resolveOut, rejectOut) => {
+    let buf = '';
+    let stderrBuf = '';
+    const timer = setTimeout(() => {
+      rejectOut(new Error(`Timed out waiting for kb ui startup JSON. stdout=${buf} stderr=${stderrBuf}`));
+    }, 15_000);
+    child.stderr.on('data', chunk => {
+      stderrBuf += chunk.toString('utf8');
+    });
+    child.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      try {
+        JSON.parse(buf.trim());
+        clearTimeout(timer);
+        resolveOut(buf);
+      } catch {
+        // wait for full JSON payload
+      }
+    });
+    child.once('exit', code => {
+      clearTimeout(timer);
+      rejectOut(new Error(`kb ui exited early (${code}). stdout=${buf} stderr=${stderrBuf}`));
+    });
+  });
+
+  assert.equal(stdoutText.includes(envToken), false, 'CLI stdout must never leak EVOLVE_PANEL_TOKEN');
+  const summary = JSON.parse(stdoutText.trim());
+  assert.equal(summary.schema_version, 'evolve-panel-server/1.0');
+  assert.equal(summary.apiVersion, PANEL_API_VERSION);
+  assert.equal(summary.status, 'listening');
+
+  const health = await apiJson(summary.url, envToken, '/api/v1/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.body.ok, true);
+  assert.equal(health.body.apiVersion, PANEL_API_VERSION);
+});
+
+test('GET /api/v1/triage reads closeouts ledger without project or created_at columns', async t => {
+  const root = await tempDir(t);
+  const globalRoot = await tempDir(t);
+  mkdirSync(join(root, '.evolve'), { recursive: true });
+  const db = new DatabaseSync(join(root, '.evolve', 'closeout.db'));
+  try {
+    db.exec(`CREATE TABLE closeouts (
+      id TEXT PRIMARY KEY,
+      payload_hash TEXT NOT NULL,
+      candidates TEXT NOT NULL,
+      session_id TEXT,
+      receipt_id TEXT
+    )`);
+    db.prepare('INSERT INTO closeouts (id, payload_hash, candidates, session_id, receipt_id) VALUES (?, ?, ?, ?, ?)')
+      .run(
+        'cl-test-1',
+        'hash-1',
+        JSON.stringify([{ id: 'cand-1', title: 'Test candidate', content: 'Verified fix' }]),
+        'ew-sess-1',
+        'rcpt-1',
+      );
+  } finally {
+    db.close();
+  }
+
+  const server = createPanelServer(root, { port: 0, globalRoot });
+  t.after(() => server.close());
+  const { url, token } = await server.start();
+
+  const triage = await apiJson(url, token, '/api/v1/triage');
+  assert.equal(triage.status, 200);
+  assert.equal(Array.isArray(triage.body.harvests), true);
+  assert.equal(triage.body.harvests.length, 1);
+  assert.equal(triage.body.harvests[0].closeoutId, 'cl-test-1');
+  assert.equal(triage.body.harvests[0].sessionId, 'ew-sess-1');
+  assert.equal(triage.body.harvests[0].receiptId, 'rcpt-1');
+  assert.equal(triage.body.harvests[0].candidates[0].id, 'cand-1');
+});
+
+test('CodeGraph.getOverview excludes contains/imports edges and internal callers from hubs, and counts non-file symbols per file', async t => {
+  const { CodeGraph } = await import('../dist/code.js');
+  const root = await tempDir(t);
+  mkdirSync(join(root, '.codegraph'), { recursive: true });
+  const db = new DatabaseSync(join(root, '.codegraph', 'codegraph.db'));
+  try {
+    db.exec(`
+      CREATE TABLE files (path TEXT PRIMARY KEY, language TEXT, node_count INTEGER);
+      CREATE TABLE nodes (id TEXT PRIMARY KEY, name TEXT, qualified_name TEXT, kind TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER);
+      CREATE TABLE edges (id TEXT PRIMARY KEY, source TEXT, target TEXT, kind TEXT);
+    `);
+    db.prepare('INSERT INTO files VALUES (?, ?, ?)').run('src/app.astro', 'astro', 2);
+    db.prepare('INSERT INTO files VALUES (?, ?, ?)').run('src/main.ts', 'typescript', 2);
+    db.prepare('INSERT INTO files VALUES (?, ?, ?)').run('.evolve/internal.ts', 'typescript', 2);
+
+    db.prepare('INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?)').run('file:app', 'app.astro', 'src/app.astro', 'file', 'src/app.astro', 1, 10);
+    db.prepare('INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?)').run('comp:app', 'App', 'App', 'component', 'src/app.astro', 1, 10);
+    db.prepare('INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?)').run('file:main', 'main.ts', 'src/main.ts', 'file', 'src/main.ts', 1, 20);
+    db.prepare('INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?)').run('fn:run', 'run', 'run', 'function', 'src/main.ts', 1, 20);
+    db.prepare('INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?)').run('fn:internal', 'internal', 'internal', 'function', '.evolve/internal.ts', 1, 5);
+
+    // contains, imports, and internal-source calls must NOT count toward callers/hubs
+    db.prepare('INSERT INTO edges VALUES (?, ?, ?, ?)').run('e1', 'file:app', 'comp:app', 'contains');
+    db.prepare('INSERT INTO edges VALUES (?, ?, ?, ?)').run('e2', 'fn:run', 'comp:app', 'imports');
+    db.prepare('INSERT INTO edges VALUES (?, ?, ?, ?)').run('e3', 'fn:internal', 'fn:run', 'calls');
+    // genuine non-internal call edge MUST count
+    db.prepare('INSERT INTO edges VALUES (?, ?, ?, ?)').run('e4', 'comp:app', 'fn:run', 'calls');
+  } finally {
+    db.close();
+  }
+
+  const overview = new CodeGraph(root).getOverview();
+  assert.equal(overview.indexed, true);
+  assert.equal(overview.stats.symbols, 2);
+  assert.deepEqual(
+    overview.files.map(f => ({ path: f.path, symbols: f.symbols })),
+    [
+      { path: 'src/app.astro', symbols: 1 },
+      { path: 'src/main.ts', symbols: 1 },
+    ],
+  );
+  assert.deepEqual(
+    overview.hubs.map(h => ({ id: h.id, callers: h.callers })),
+    [{ id: 'fn:run', callers: 1 }],
+  );
 });

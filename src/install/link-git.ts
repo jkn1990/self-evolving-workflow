@@ -26,9 +26,17 @@ export interface ManagedHardlinkRecord {
   created_at: string;
 }
 
+export interface ManagedManifestRecord {
+  path: string;
+  host: LinkHost;
+  created_file: boolean;
+  created_at: string;
+}
+
 export interface WorktreeLinkState {
   schema_version: 'evolve-local-links/1.0';
   hardlinks: Record<string, ManagedHardlinkRecord>;
+  manifests: Record<string, ManagedManifestRecord>;
 }
 
 export interface ManifestSnapshot {
@@ -200,25 +208,31 @@ export function writeRepoPrefs(gitCommonDir: string, prefs: RepoLinkPrefs): void
 export function readWorktreeState(gitDir: string): WorktreeLinkState {
   const statePath = join(gitDir, worktreeStateFileName);
   const parsed = readJsonSafe<Partial<WorktreeLinkState>>(statePath);
-  if (parsed?.schema_version === 'evolve-local-links/1.0' && parsed.hardlinks && typeof parsed.hardlinks === 'object') {
-    return { schema_version: 'evolve-local-links/1.0', hardlinks: { ...parsed.hardlinks } };
+  if (parsed?.schema_version === 'evolve-local-links/1.0') {
+    const hardlinks = parsed.hardlinks && typeof parsed.hardlinks === 'object' ? { ...parsed.hardlinks } : {};
+    const manifests = parsed.manifests && typeof parsed.manifests === 'object' ? { ...parsed.manifests } : {};
+    return { schema_version: 'evolve-local-links/1.0', hardlinks, manifests };
   }
-  return { schema_version: 'evolve-local-links/1.0', hardlinks: {} };
+  return { schema_version: 'evolve-local-links/1.0', hardlinks: {}, manifests: {} };
 }
 
 export function readWorktreeStateFast(root: string): WorktreeLinkState {
   const gitDir = resolveGitDirFast(root);
-  if (!gitDir) return { schema_version: 'evolve-local-links/1.0', hardlinks: {} };
+  if (!gitDir) return { schema_version: 'evolve-local-links/1.0', hardlinks: {}, manifests: {} };
   return readWorktreeState(gitDir);
 }
 
 export function writeWorktreeState(gitDir: string, state: WorktreeLinkState): void {
   const statePath = join(gitDir, worktreeStateFileName);
-  if (!Object.keys(state.hardlinks).length) {
+  const hasHardlinks = Object.keys(state.hardlinks).length > 0;
+  const hasManifests = Object.keys(state.manifests).length > 0;
+  if (!hasHardlinks && !hasManifests) {
     rmSync(statePath, { force: true, ...RM_RETRY_OPTIONS });
     return;
   }
-  writeJsonAtomic(statePath, state);
+  writeJsonAtomic(statePath, hasManifests
+    ? state
+    : { schema_version: state.schema_version, hardlinks: state.hardlinks });
 }
 
 export function readManifestHashes(root: string): ManifestSnapshot | null {
@@ -251,6 +265,12 @@ export function recordedManifestHash(
 
 export function listTrackedFilesUnder(root: string, relDir: string): Set<string> {
   const raw = tryRunGit(root, ['ls-files', '--', relDir]);
+  if (!raw) return new Set();
+  return new Set(raw.split(/\r?\n/).map(line => toPosix(line.trim())).filter(Boolean));
+}
+
+export function listTrackedFilesUnderStrict(root: string, relDir: string): Set<string> {
+  const raw = runGit(root, ['ls-files', '--', relDir]);
   if (!raw) return new Set();
   return new Set(raw.split(/\r?\n/).map(line => toPosix(line.trim())).filter(Boolean));
 }

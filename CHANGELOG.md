@@ -2,6 +2,38 @@
 
 All notable changes to `self-evolving-workflow` are documented in this file.
 
+## [0.12.0] - 2026-12-07
+
+### 中文说明
+
+- **Orca 插件托管契约、Harvest 流式进度与可选批量比对（PR #5）**：为本地面板服务端新增宿主令牌（`--token`）、`/api/v1/health` 能力契约、只读代码图谱总览接口与旧版 `closeouts` 表兼容读取；为 `evolve kb harvest` 增加 `stderr` 阶段进度流（保持纯 JSON `stdout`）、`--timeout-ms` 超时覆盖、瞬态错误重试（`TimeoutError` / `429` / `502` / `504`）以及默认关闭、按需开启的小批量 Wiki 比对（`--batch-compare` / `batchCompare` / `AGENT_MEMORY_COMPARE_BATCH`），格式异常时自动回退单条比对。
+- **Windows Antigravity `entries` 模式受管清单修复（PR #4）**：在 `evolve skill link --host agy` 的默认 `--mode entries` 模式下自动维护 `.agents/skills.json`（`src/install/link-manifest.ts`），解决 Windows 上 AGY 跳过子目录 NTFS Junction 的发现问题，支持已有自定义清单无损合并、Git 跟踪清单保护及多 Worktree 共享 `.git/info/exclude` 联动。
+- **模糊记忆相关 Skill、规则提示词与 L1 抽取优化**：同步升级 `ew-knowledge`（`v0.4.0`）、`ew-knowledge-curate`（`v0.2.0`）、`rules/AGENTS.md` 与项目 `AGENTS.md`，补全模糊记忆 `[FUZZY]` 下钻（`--within` / `--members`）、读后升温、非冲突冷记忆折叠与 `kb consolidate` / `kb topics` 规范；在 L1 工程抽取 Prompt 与解析器中支持可选动态 `topic` / `tags` 透传。
+- **验证**：`npm test`（含 `npm run build` 与全量 `test/*.test.mjs`）`201/201` 通过（0 失败 / 0 跳过）、`npm run test:ew-layout` 通过、`node dist/workflow-cli.js skill validate --all` `32/32` 通过、`npm pack --dry-run` `621` 个文件（打包 `7.6 MB` / 解包 `17.0 MB`）。
+
+### English Summary
+
+- **Orca Plugin Host Contract, Harvest Progress & Opt-in Batch Compare (PR #5)**: Added host token support (`--token`), `/api/v1/health` capability metadata, read-only CodeGraph overview API, and resilient legacy `closeouts` schema reads in the panel server; added `stderr` progress streaming (preserving pure JSON `stdout`), `--timeout-ms`, transient retry (`TimeoutError` / `429` / `502` / `504`), and opt-in small-batch Wiki comparison (`--batch-compare` / `batchCompare` / `AGENT_MEMORY_COMPARE_BATCH`) with automatic single-item fallback.
+- **Managed `.agents/skills.json` for Antigravity `entries` Mode on Windows (PR #4)**: Added `src/install/link-manifest.ts` so `evolve skill link --host agy` in `--mode entries` maintains `.agents/skills.json` declaratively alongside per-entry links, preserving custom untracked manifests, protecting Git-tracked manifests, and coordinating multi-worktree `.git/info/exclude`.
+- **Skills, Rules & L1 Extraction Prompts for Fuzzy Memory**: Updated `ew-knowledge` (`v0.4.0`), `ew-knowledge-curate` (`v0.2.0`), `rules/AGENTS.md`, and `AGENTS.md` with fuzzy memory drill-down (`--within` / `--members`), promotion-on-read, non-conflicting consolidation, and `kb consolidate` / `kb topics` guidance; added optional dynamic `topic` / `tags` guidance and pass-through in L1 code extraction.
+- **Verification**: `npm test` (`npm run build` + `test/*.test.mjs`) passed `201/201` (0 failed, 0 skipped), `npm run test:ew-layout` passed, `skill validate --all` passed `32/32`, and `npm pack --dry-run` produced `621` files (`7.6 MB` packed / `17.0 MB` unpacked).
+
+## [0.11.0] - 2026-12-07
+
+### 中文说明
+
+- **分层记忆模型与多归属模糊记忆（`src/memory.ts`、`src/knowledge-decay.ts`）**：在 `.evolve/memory.db` 增量引入 `hot / warm / fuzzy / deep` 四层状态机、`memory_clusters` 与多对多 `memory_fuzzy_members` 关系表；非冲突冷记忆不再删除，而是下沉为 `deep` 并合成长半衰期（90 天）的 `fuzzy` 模糊记忆保留顶层轮廓索引与聚合精确字面量。
+- **动态分类、双模式生成与自动触发（`src/memory-consolidate.ts`、`src/agent-memory-prompts.ts`、`src/memory-history.ts`）**：新增基于主语锚点、代码路径与语料 TF-IDF 的在线动态分类与多归属聚类；支持非 LLM 抽取式（`extractive`）与 LLM 语义精炼（`llm` / `auto` 自动降级）双模式，聚簇前自动隔离冲突记忆；在 `kb add` 与 Hook 提取写入后按阈值自动静默整理。
+- **簇内下钻检索、读后升温与 CLI 扩展（`src/kb.ts`、`src/search.ts`、`src/search-format.ts`、`src/cli/kb-ops.ts`、`src/knowledge-lint.ts`、`src/knowledge-telemetry.ts`）**：顶层命中模糊记忆时展示 `[FUZZY · N members]` 与下钻提示，支持 `--within <fuzzy-id>` 簇内继续搜索、`--members` 查看成员与 `--expand-fuzzy` 自动展开；显式 `kb get` 读取或正向反馈触发 `deep → warm → hot` 阶梯升温（14 天冷却防震荡）与多归属安全的空壳归档；新增 `evolve kb consolidate`、`evolve kb topics` 及 `consolidates` / `promotes_tier` 血缘追踪。
+- **验证**：新增单元测试（`test/fuzzy-memory.test.mjs`）与 160 天多主题演进模拟测试（`test/memory-simulation.test.mjs`）；`npm test`（含 `npm run build` 与全量 `test/*.test.mjs`）`192/192` 通过（0 失败 / 0 跳过）、`npm run test:ew-layout` 通过、`node dist/workflow-cli.js skill validate --all` `32/32` 通过、`npm pack --dry-run` `619` 个文件（打包 `7.6 MB` / 解包 `16.9 MB`）。
+
+### English Summary
+
+- **Hierarchical Memory Tiers & Multi-Parent Fuzzy Memory (`src/memory.ts`, `src/knowledge-decay.ts`)**: Added incremental SQLite schema support for `hot / warm / fuzzy / deep` tiers, `memory_clusters`, and many-to-many `memory_fuzzy_members`; non-conflicting cold memories are folded to `deep` instead of deleted, consolidated into long-half-life (90d) `fuzzy` summary memories with aggregated exact-value literals.
+- **Dynamic Taxonomy, Dual-Mode Consolidation & Auto-Trigger (`src/memory-consolidate.ts`, `src/agent-memory-prompts.ts`, `src/memory-history.ts`)**: Added lead-anchor and TF-IDF dynamic classification with multi-parent clustering, conflict isolation guards, and both non-LLM (`extractive`) and LLM (`llm` / `auto` fallback) synthesis modes, plus threshold-throttled auto-consolidation on `kb add` and host hooks.
+- **In-Cluster Drill-Down, Promotion-on-Read & CLI (`src/kb.ts`, `src/search.ts`, `src/search-format.ts`, `src/cli/kb-ops.ts`, `src/knowledge-lint.ts`, `src/knowledge-telemetry.ts`)**: Added `[FUZZY · N members]` drill-down hints, `--within <fuzzy-id>` scoped search, `--members`, and `--expand-fuzzy`; explicit `kb get` reads and positive feedback promote memories (`deep → warm → hot`) with a 14-day cooldown and multi-parent-safe shell archival; added `evolve kb consolidate`, `evolve kb topics`, and `consolidates` / `promotes_tier` lineage edges.
+- **Verification**: Added unit tests (`test/fuzzy-memory.test.mjs`) and a 160-day lifecycle simulation (`test/memory-simulation.test.mjs`); `npm test` (`npm run build` + `test/*.test.mjs`) passed `192/192` (0 failed, 0 skipped), `npm run test:ew-layout` passed, `skill validate --all` passed `32/32`, and `npm pack --dry-run` produced `619` files (`7.6 MB` packed / `16.9 MB` unpacked).
+
 ## [0.10.0] - 2026-12-05
 
 ### 中文说明

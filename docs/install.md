@@ -70,6 +70,7 @@ evolve --help
 
   - 未入 Git 且与当前源或 `install-manifest.json` 哈希一致的安装残留会自动无损替换为软链接；已被 Git 跟踪或内容不同的同名路径始终保留并报告 `conflict`。
   - Windows 未开启 Developer Mode 时，`skills/*` 子目录使用免权限 Junction 正常链接，`agents/*.md` 文件软链接遇 `EPERM` 默认跳过；如需启用硬链接可显式传入 `--agent-fallback hardlink`（注意：源文件原子更新或 `git pull` 会导致硬链接断链成过期副本，需重跑 `evolve skill link` 或 `evolve update` 刷新；外观与普通文件无异且不可跨盘符）。
+  - `--host agy` 在 `entries` 模式下还会自动维护受管的 `.agents/skills.json`（指向 `.evolve/skills` 并写入 `.git/info/exclude`），使 Antigravity（AGY）在 Windows 等不跟随子目录 Junction/Symlink 的环境下直接加载 `.evolve/skills/`，同时与 `.agents/skills/` 中已有的普通目录 Skill 共存合并；若仓库已有未跟踪自定义条目则无损合并、移除时仅清理受管项，已被 Git 跟踪的 `.agents/skills.json` 始终保持只读。
   - 执行 `evolve update` 更新 `.evolve/` 后会自动刷新当前 worktree 已存在的受管宿主链接；`evolve skill status` 也会自动忽略这些受管软链接与硬链接。
 - **项目级提交到 Git**：按项目安装后，请将已安装的 Skill/Agent 目录（`.evolve/skills/`、`.agents/skills/`、`.codex/skills/` 或 `.claude/skills/` 及其同级 `agents/`）与 `AGENTS.md` / `CLAUDE.md` 提交到 Git，以便 Evolve 将 Run 绑定到固定 Git 提交版本。（旧版已安装在项目根目录 `skills/` 的仓库仍可被 `evolve skill status` 与 `evolve update` 自动识别并升级。）
 - **忽略本地运行时产物**：索引、数据库与过程文件统一保存在项目根目录的 `.evolve/` 下；使用 `.evolve/skills/` 隔离布局提交进 Git 时，可在 `.gitignore` 中忽略 `.evolve/*` 并放行 `!.evolve/skills/` 与 `!.evolve/agents/`（否则可直接忽略 `/.evolve/`）。

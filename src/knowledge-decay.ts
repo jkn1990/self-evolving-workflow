@@ -1,6 +1,29 @@
 import { createHash } from 'node:crypto';
 
-export type KnowledgeDecayKind = 'constraint' | 'reference' | 'episodic';
+export type KnowledgeDecayKind = 'constraint' | 'reference' | 'episodic' | 'fuzzy';
+
+export type MemoryTier = 'hot' | 'warm' | 'fuzzy' | 'deep';
+
+export interface MemoryTierConfig {
+  warmThreshold: number;
+  foldThreshold: number;
+  promotionCooldownDays: number;
+  hotReadThreshold: number;
+  tierWeights: Record<MemoryTier, number>;
+}
+
+export const DEFAULT_TIER_CONFIG: MemoryTierConfig = {
+  warmThreshold: 0.72,
+  foldThreshold: 0.52,
+  promotionCooldownDays: 14,
+  hotReadThreshold: 2,
+  tierWeights: {
+    hot: 1.0,
+    warm: 0.9,
+    fuzzy: 0.85,
+    deep: 0.75,
+  },
+};
 
 export interface KnowledgeUsageRecord {
   contentHash: string;
@@ -30,6 +53,7 @@ export const DEFAULT_DECAY_CONFIG: KnowledgeDecayConfig = {
     constraint: 180,
     reference: 60,
     episodic: 30,
+    fuzzy: 90,
   },
 };
 
@@ -81,6 +105,51 @@ export function isStaleDecayFactor(
   config: KnowledgeDecayConfig = DEFAULT_DECAY_CONFIG,
 ): boolean {
   return factor < config.warningThreshold;
+}
+
+export function isTierCooldownActive(cooldownUntil: string | undefined, nowMs = Date.now()): boolean {
+  if (!cooldownUntil) return false;
+  const untilMs = Date.parse(cooldownUntil);
+  return Number.isFinite(untilMs) && untilMs > nowMs;
+}
+
+export function computeTierCooldownUntil(
+  nowMs = Date.now(),
+  days = DEFAULT_TIER_CONFIG.promotionCooldownDays,
+): string {
+  return new Date(nowMs + Math.max(0, days) * DAY_MS).toISOString();
+}
+
+export function computeTierWeight(
+  tier: MemoryTier,
+  config: MemoryTierConfig = DEFAULT_TIER_CONFIG,
+): number {
+  return config.tierWeights[tier] ?? 1;
+}
+
+export type AtomicTierAction = 'keep' | 'demote_warm' | 'fold_candidate';
+
+/**
+ * 评估原子记忆在当前时刻的降温/折叠动作；置顶（priority === -1）与冷却期内的记忆不被折叠。
+ */
+export function evaluateAtomicTierAction(
+  input: {
+    tier: MemoryTier;
+    priority: number;
+    freshness: number;
+    cooldownUntil?: string;
+    hasConflict?: boolean;
+    nowMs?: number;
+    forceFold?: boolean;
+  },
+  config: MemoryTierConfig = DEFAULT_TIER_CONFIG,
+): AtomicTierAction {
+  if (input.priority === -1 || input.tier === 'fuzzy' || input.tier === 'deep') return 'keep';
+  if (input.hasConflict) return 'keep';
+  if (isTierCooldownActive(input.cooldownUntil, input.nowMs)) return 'keep';
+  if (input.forceFold || input.freshness < config.foldThreshold) return 'fold_candidate';
+  if (input.tier === 'hot' && input.freshness < config.warmThreshold) return 'demote_warm';
+  return 'keep';
 }
 
 /**

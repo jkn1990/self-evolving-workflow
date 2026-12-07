@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { InputError, NotFoundError, pageOffset, pagination, searchLimit } from './common.js';
 import { memoryHosts, memoryModelSettings, type MemoryHost } from './memory-config.js';
 import { buildSessionStartNotice, recordConversationSignals } from './memory-reminders.js';
+import { maybeAutoConsolidate } from './memory-consolidate.js';
 import type { ConversationMessage, MemoryStore } from './memory.js';
 import type { LlmClient } from './upstream/llm.js';
 import {
@@ -70,6 +71,17 @@ async function importTranscript(
       }
     }
     offset = turn.end;
+  }
+  if (remembered > 0) {
+    try {
+      await maybeAutoConsolidate(memory, {
+        telemetryRoot: root,
+        scope: 'project',
+        throttleKey: `${root}:hook`,
+      });
+    } catch (error) {
+      console.warn(`[evolve:memory] Auto-consolidation after hook skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   return { session, processed, remembered };
 }

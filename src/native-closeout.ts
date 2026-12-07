@@ -1,5 +1,5 @@
 import { evolvePath, InputError } from './common.js';
-import { harvestCompletion, readHarvest } from './closeout.js';
+import { harvestCompletion, readHarvest, type HarvestOptions } from './closeout.js';
 import { tryMemoryFileLock, releaseMemoryFileLock } from './memory-file-lock.js';
 import { readNativeCloseoutJobs, updateNativeCloseoutJob, type NativeCloseoutJob } from './runtime/session-queries.js';
 import { Wiki } from './wiki.js';
@@ -20,11 +20,11 @@ export function hasPendingNativeCloseouts(root: string) {
 }
 
 /** Same receipt and same destination for every retry. The worker never approves a Wiki/Skill change. */
-async function processJob(root: string, wiki: Wiki, job: NativeCloseoutJob, model: () => LlmClient): Promise<Awaited<ReturnType<typeof harvestCompletion>>> {
+async function processJob(root: string, wiki: Wiki, job: NativeCloseoutJob, model: () => LlmClient, options?: HarvestOptions): Promise<Awaited<ReturnType<typeof harvestCompletion>>> {
   if (job.state === 'done') return { ...readHarvest(wiki, job.project, job.receipt_id), replayed: true, session_id: job.session_id, receipt_id: job.receipt_id };
   updateNativeCloseoutJob(root, job.receipt_id, 'running');
   try {
-    const result = await harvestCompletion(wiki, job.project, job.receipt, model);
+    const result = await harvestCompletion(wiki, job.project, job.receipt, model, undefined, options);
     updateNativeCloseoutJob(root, job.receipt_id, 'done');
     return result;
   } catch (error) {
@@ -33,19 +33,19 @@ async function processJob(root: string, wiki: Wiki, job: NativeCloseoutJob, mode
   }
 }
 
-export async function processNativeCloseout(root: string, session: string, model: () => LlmClient): Promise<Awaited<ReturnType<typeof harvestCompletion>>> {
+export async function processNativeCloseout(root: string, session: string, model: () => LlmClient, options?: HarvestOptions): Promise<Awaited<ReturnType<typeof harvestCompletion>>> {
   const lock = tryMemoryFileLock(evolvePath(root, 'closeout-worker.lock'));
   if (!lock) throw new InputError('Knowledge closeout is processing; inspect evolve kb closeouts and retry.');
   try {
     const [job] = readNativeCloseoutJobs(root, session);
     if (!job) throw new InputError('No frozen Session closeout receipt: ' + session);
-    return await processJob(root, new Wiki(root), job, model);
+    return await processJob(root, new Wiki(root), job, model, options);
   } finally {
     releaseMemoryFileLock(lock);
   }
 }
 
-export async function drainNativeCloseouts(root: string, model: () => LlmClient, retryFailed = false) {
+export async function drainNativeCloseouts(root: string, model: () => LlmClient, retryFailed = false, options?: HarvestOptions) {
   const eligible = (job: NativeCloseoutJob) =>
     retryFailed
       ? job.state === 'pending' || job.state === 'running' || job.state === 'failed'
@@ -61,13 +61,42 @@ export async function drainNativeCloseouts(root: string, model: () => LlmClient,
     while (true) {
       const jobs = readNativeCloseoutJobs(root).filter(job => eligible(job) && !seen.has(job.receipt_id));
       if (!jobs.length) break;
-      for (const job of jobs) {
+      for (let index = 0; index < jobs.length; index++) {
+        const job = jobs[index]!;
         seen.add(job.receipt_id);
+        const startedAt = Date.now();
+        options?.onProgress?.({
+          phase: 'session',
+          session: job.session_id,
+          index: index + 1,
+          total: jobs.length,
+          status: 'start',
+        });
         try {
-          const result = await processJob(root, wiki, job, model);
+          const result = await processJob(root, wiki, job, model, options);
+          options?.onProgress?.({
+            phase: 'session',
+            session: job.session_id,
+            index: index + 1,
+            total: jobs.length,
+            status: 'done',
+            candidates: result.candidates.length,
+            replayed: result.replayed,
+            durationMs: Date.now() - startedAt,
+          });
           results.push({ session_id: job.session_id, receipt_id: job.receipt_id, candidates: result.candidates.length, replayed: result.replayed });
         } catch (error) {
-          errors.push({ session_id: job.session_id, receipt_id: job.receipt_id, error: error instanceof Error ? error.message : String(error) });
+          const message = error instanceof Error ? error.message : String(error);
+          options?.onProgress?.({
+            phase: 'session',
+            session: job.session_id,
+            index: index + 1,
+            total: jobs.length,
+            status: 'error',
+            durationMs: Date.now() - startedAt,
+            error: message,
+          });
+          errors.push({ session_id: job.session_id, receipt_id: job.receipt_id, error: message });
         }
       }
     }

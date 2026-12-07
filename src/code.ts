@@ -38,6 +38,36 @@ const GIT_EXCLUDE_END = '# evolve:codegraph-ignore:end';
 const LOCK_ERROR_PATTERN = /file lock|locked by another|database is locked|SQLITE_BUSY|SQLITE_LOCKED|EBUSY|EPERM|resource busy/i;
 const TRANSIENT_DB_PATTERN = /CodeGraph not initialized|Database not found|Invalid CodeGraph directory|unable to open database/i;
 
+export interface CodeGraphOverview {
+  indexed: boolean;
+  stats: {
+    files: number;
+    symbols: number;
+    edges: number;
+  };
+  kindCounts: Array<{ kind: string; count: number }>;
+  hubs: Array<{
+    id: string;
+    name: string;
+    qualifiedName: string;
+    kind: string;
+    filePath: string;
+    startLine: number;
+    endLine: number;
+    callers: number;
+  }>;
+  files: Array<{
+    path: string;
+    language: string;
+    symbols: number;
+  }>;
+  fileEdges: Array<{
+    from: string;
+    to: string;
+    weight: number;
+  }>;
+}
+
 export class CodeIndexLockedError extends Error {}
 export class CodeIndexDeferredError extends NotFoundError {}
 
@@ -519,6 +549,112 @@ export class CodeGraph {
         content,
       };
     });
+  }
+
+  getOverview(options?: { hubLimit?: number; fileLimit?: number; edgeLimit?: number }): CodeGraphOverview {
+    const empty: CodeGraphOverview = {
+      indexed: false,
+      stats: { files: 0, symbols: 0, edges: 0 },
+      kindCounts: [],
+      hubs: [],
+      files: [],
+      fileEdges: [],
+    };
+    if (!CodeGraph.hasReadyIndex(this.root)) return empty;
+    const dbPath = sdk().getDatabasePath(this.root);
+    if (!existsSync(dbPath)) return empty;
+
+    const hubLimit = Math.max(1, Math.min(20, options?.hubLimit ?? 10));
+    const fileLimit = Math.max(1, Math.min(30, options?.fileLimit ?? 16));
+    const edgeLimit = Math.max(1, Math.min(40, options?.edgeLimit ?? 24));
+    const internalFilter =
+      "file_path NOT LIKE '.evolve/%' AND file_path NOT LIKE '.agent-memory/%' AND file_path NOT LIKE '.workflow/%'";
+    const filePathFilter =
+      "path NOT LIKE '.evolve/%' AND path NOT LIKE '.agent-memory/%' AND path NOT LIKE '.workflow/%'";
+
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const fileCountRow = db.prepare(`SELECT COUNT(*) AS c FROM files WHERE ${filePathFilter}`).get() as { c: number };
+      const symbolCountRow = db
+        .prepare(`SELECT COUNT(*) AS c FROM nodes WHERE kind != 'file' AND ${internalFilter}`)
+        .get() as { c: number };
+      const edgeCountRow = db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM edges e
+           JOIN nodes ns ON ns.id = e.source
+           JOIN nodes nt ON nt.id = e.target
+           WHERE ns.file_path NOT LIKE '.evolve/%' AND ns.file_path NOT LIKE '.agent-memory/%' AND ns.file_path NOT LIKE '.workflow/%'
+             AND nt.file_path NOT LIKE '.evolve/%' AND nt.file_path NOT LIKE '.agent-memory/%' AND nt.file_path NOT LIKE '.workflow/%'`,
+        )
+        .get() as { c: number };
+
+      const kindRows = db
+        .prepare(
+          `SELECT kind, COUNT(*) AS count FROM nodes
+           WHERE kind != 'file' AND ${internalFilter}
+           GROUP BY kind ORDER BY count DESC LIMIT 10`,
+        )
+        .all() as Array<{ kind: string; count: number }>;
+
+      const hubRows = db
+        .prepare(
+          `SELECT n.id, n.name, n.qualified_name AS qualifiedName, n.kind, n.file_path AS filePath,
+                  n.start_line AS startLine, n.end_line AS endLine, COUNT(e.source) AS callers
+           FROM nodes n
+           JOIN edges e ON e.target = n.id
+           JOIN nodes ns ON ns.id = e.source
+           WHERE n.kind != 'file'
+             AND e.kind IN ('calls', 'instantiates')
+             AND ns.file_path NOT LIKE '.evolve/%' AND ns.file_path NOT LIKE '.agent-memory/%' AND ns.file_path NOT LIKE '.workflow/%'
+             AND n.file_path NOT LIKE '.evolve/%' AND n.file_path NOT LIKE '.agent-memory/%' AND n.file_path NOT LIKE '.workflow/%'
+           GROUP BY n.id
+           ORDER BY callers DESC, n.name ASC
+           LIMIT ?`,
+        )
+        .all(hubLimit) as CodeGraphOverview['hubs'];
+
+      const fileRows = db
+        .prepare(
+          `SELECT f.path, f.language, COUNT(n.id) AS symbols
+           FROM files f
+           LEFT JOIN nodes n ON n.file_path = f.path AND n.kind != 'file'
+           WHERE f.path NOT LIKE '.evolve/%' AND f.path NOT LIKE '.agent-memory/%' AND f.path NOT LIKE '.workflow/%'
+           GROUP BY f.path, f.language
+           ORDER BY symbols DESC, f.path ASC
+           LIMIT ?`,
+        )
+        .all(fileLimit) as CodeGraphOverview['files'];
+
+      const fileEdgeRows = db
+        .prepare(
+          `SELECT ns.file_path AS "from", nt.file_path AS "to", COUNT(*) AS weight
+           FROM edges e
+           JOIN nodes ns ON ns.id = e.source
+           JOIN nodes nt ON nt.id = e.target
+           WHERE ns.file_path != nt.file_path
+             AND ns.file_path NOT LIKE '.evolve/%' AND ns.file_path NOT LIKE '.agent-memory/%' AND ns.file_path NOT LIKE '.workflow/%'
+             AND nt.file_path NOT LIKE '.evolve/%' AND nt.file_path NOT LIKE '.agent-memory/%' AND nt.file_path NOT LIKE '.workflow/%'
+           GROUP BY ns.file_path, nt.file_path
+           ORDER BY weight DESC
+           LIMIT ?`,
+        )
+        .all(edgeLimit) as CodeGraphOverview['fileEdges'];
+
+      return {
+        indexed: true,
+        stats: {
+          files: Number(fileCountRow?.c ?? 0),
+          symbols: Number(symbolCountRow?.c ?? 0),
+          edges: Number(edgeCountRow?.c ?? 0),
+        },
+        kindCounts: kindRows.map(r => ({ kind: r.kind, count: Number(r.count) })),
+        hubs: hubRows.map(r => ({ ...r, callers: Number(r.callers) })),
+        files: fileRows.map(r => ({ ...r, symbols: Number(r.symbols) })),
+        fileEdges: fileEdgeRows.map(r => ({ ...r, weight: Number(r.weight) })),
+      };
+    } finally {
+      db.close();
+    }
   }
 
   private resolveNodeId(graph: Graph, id: string): string {

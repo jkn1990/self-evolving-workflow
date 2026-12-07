@@ -32,8 +32,21 @@ function extractMessageText(value: unknown): string | undefined {
   return text || undefined;
 }
 
+export interface ModelClientOverrides {
+  timeoutMs?: number;
+}
+
+const DEFAULT_LLM_TIMEOUT_MS = 240_000;
+const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 504]);
+const TRANSIENT_RETRY_DELAY_MS = 1_500;
+
+function isTransientTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === 'TimeoutError' || error.name === 'AbortError';
+}
+
 /** 根据项目与全局配置构建 OpenAI 兼容聊天客户端。 */
-export function createModelClient(root: string): LlmClient {
+export function createModelClient(root: string, overrides?: ModelClientOverrides): LlmClient {
   const settings = memoryModelSettings(root);
   const url = new URL(requireText(settings.baseUrl, 'LLM base URL (kb config, config.json, or AGENT_MEMORY_LLM_BASE_URL)'));
   if (!['http:', 'https:'].includes(url.protocol)) throw new InputError('LLM endpoint must use HTTP or HTTPS');
@@ -42,7 +55,7 @@ export function createModelClient(root: string): LlmClient {
   }
   const model = requireText(settings.model, 'LLM model (kb config, config.json, or AGENT_MEMORY_LLM_MODEL)');
   const key = settings.apiKey;
-  const timeoutMs = settings.timeoutMs ?? 240_000;
+  const timeoutMs = overrides?.timeoutMs ?? settings.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS;
   const payloadBase: Record<string, unknown> = {
     ...(settings.extraBody ?? {}),
     model,
@@ -51,18 +64,49 @@ export function createModelClient(root: string): LlmClient {
     ...(settings.maxTokens !== undefined ? { max_tokens: settings.maxTokens } : {}),
     ...(settings.topP !== undefined ? { top_p: settings.topP } : {}),
   };
+  const sendOnce = async (system: string, prompt: string) => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(key && { Authorization: `Bearer ${key}` }) },
+      body: JSON.stringify({
+        ...payloadBase,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok && !TRANSIENT_HTTP_STATUSES.has(response.status)) {
+      let rawBody = '';
+      try {
+        rawBody = await response.text();
+      } catch {
+        throw new Error(`LLM request failed (HTTP ${response.status})`);
+      }
+      return { response, rawBody };
+    }
+    const rawBody = await response.text();
+    return { response, rawBody };
+  };
   return {
     async chat({ system, prompt }) {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(key && { Authorization: `Bearer ${key}` }) },
-        body: JSON.stringify({
-          ...payloadBase,
-          messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const rawBody = await response.text();
+      let result: { response: Response; rawBody: string } | undefined;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const next = await sendOnce(system, prompt);
+          if (attempt === 0 && !next.response.ok && TRANSIENT_HTTP_STATUSES.has(next.response.status)) {
+            await new Promise(resolve => setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS));
+            continue;
+          }
+          result = next;
+          break;
+        } catch (error) {
+          if (attempt === 0 && isTransientTimeoutError(error)) {
+            await new Promise(resolve => setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS));
+            continue;
+          }
+          throw error;
+        }
+      }
+      const { response, rawBody } = result!;
       if (!response.ok) {
         const detail = rawBody.trim().slice(0, 200);
         throw new Error(`LLM request failed (HTTP ${response.status})${detail ? `: ${detail}` : ''}`);

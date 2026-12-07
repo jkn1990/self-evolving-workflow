@@ -429,6 +429,7 @@ export async function unifiedSearch(
   if (!from.includes('kb')) {
     const knowledgeOnly = [
       'kind', 'categories', 'type', 'scene', 'session', 'memorySession', 'status',
+      'tier', 'recordKind', 'topic', 'tag', 'withinFuzzyId', 'expandFuzzy',
       'repository', 'keyword', 'includePathScoped', 'includeHistory', 'resolved', 'hop',
     ] as const;
     const incompatible = knowledgeOnly.filter(key => {
@@ -447,11 +448,21 @@ export async function unifiedSearch(
   if (scope === 'global' && from.length === 1 && from[0] === 'code') {
     throw new InputError('Code search has no global source; use --scope project or local');
   }
-  const useCode = from.includes('code') && scope !== 'global';
+  const useCode = from.includes('code') && scope !== 'global' && options.withinFuzzyId === undefined;
   if (useCode && page !== 1) {
     throw new InputError('Code search does not support pagination; use --from kb or refine the query');
   }
-  const kinds = options.kind ? [options.kind] : mode === 'context' ? (['reference', 'episodic'] as const) : knowledgeKinds;
+  const hasMemoryScopedFilter = Boolean(
+    options.withinFuzzyId !== undefined || options.tier !== undefined ||
+    options.recordKind !== undefined || options.topic !== undefined || options.tag !== undefined,
+  );
+  const kinds = options.kind
+    ? [options.kind]
+    : hasMemoryScopedFilter
+      ? (['episodic'] as const)
+      : mode === 'context'
+        ? (['reference', 'episodic'] as const)
+        : knowledgeKinds;
   const {
     from: _from, mode: _mode, memorySession, preferredMemoryTypes, contextScope,
     constraintLimit, constraintBudgetChars, nowMs, applyDecay, trackUsage, explore,
@@ -600,6 +611,12 @@ export async function unifiedSearch(
   delete constraintOptions.session;
   delete constraintOptions.type;
   delete constraintOptions.scene;
+  delete constraintOptions.tier;
+  delete constraintOptions.recordKind;
+  delete constraintOptions.topic;
+  delete constraintOptions.tag;
+  delete constraintOptions.withinFuzzyId;
+  delete constraintOptions.expandFuzzy;
   const allConstraints = from.includes('kb') && sources.kb && (!options.kind || options.kind === 'constraint')
     ? uniqueProjectFirst(sources.kb.constraints(constraintOptions))
     : [];

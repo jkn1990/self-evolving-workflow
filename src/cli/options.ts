@@ -25,6 +25,8 @@ export function knowledgeHelp(invocation: 'evolve' = 'evolve') {
   kb delete <id>                           Delete episodic data or propose retiring formal knowledge
   kb init|build|ingest <file>               Initialize, index or ingest knowledge documents
   kb lint                                  Audit knowledge freshness, conflicts and anchors
+  kb consolidate                           Dynamically classify and fold cold memories into fuzzy summaries (--mode auto|extractive|llm)
+  kb topics                                List dynamic episodic topics and tier distribution
   kb analytics                             Summarize query hotspots, hit/read matrix and gaps
   kb conflicts [resolve <id>]              List or resolve recorded knowledge conflicts
   kb lineage <id>                          Inspect supersession, merge and promotion lineage
@@ -77,6 +79,14 @@ Options:
   --category <cat>      Filter formal knowledge categories (repeatable)
   --session <id>        Filter records; context mode binds the Run context identifier
   --memory-session <id> Filter episodic records independently in context mode
+  --tier <tier>         Filter memory tier: hot, warm, fuzzy, deep, top (default) or all
+  --topic <topic>       Filter or assign dynamic episodic topic
+  --tag <tag>           Filter or assign dynamic episodic tag (repeatable)
+  --within <fuzzy-id>   Drill down and search inside a fuzzy memory's folded members
+  --members             Include member list when reading a fuzzy memory via kb get
+  --expand-fuzzy        Automatically include top matching members for fuzzy search hits
+  --min-cluster <n>     Minimum member count to form a fuzzy memory (default 3)
+  --force-fold          Consolidate eligible non-conflicting memories regardless of decay threshold
   --limit <n>           Maximum results (default 10); context keeps all applicable constraints
   --page <n>            Page number for merged search, kb list/search or conversation
   --hop <n>             Knowledge graph expansion depth
@@ -202,6 +212,8 @@ export const knowledgeOptions = {
   pick: { type: 'string' },
   'root-b64': { type: 'string' },
   'timeout-ms': { type: 'string' },
+  'batch-compare': { type: 'boolean' },
+  'no-batch-compare': { type: 'boolean' },
   'no-global': { type: 'boolean' },
   background: { type: 'boolean' },
   purpose: { type: 'string' },
@@ -235,4 +247,14 @@ export const knowledgeOptions = {
   'list-targets': { type: 'boolean' },
   port: { type: 'string' },
   open: { type: 'boolean' },
+  tier: { type: 'string' },
+  'record-kind': { type: 'string' },
+  topic: { type: 'string' },
+  tag: { type: 'string', multiple: true },
+  within: { type: 'string' },
+  members: { type: 'boolean' },
+  'expand-fuzzy': { type: 'boolean' },
+  'min-cluster': { type: 'string' },
+  'max-fuzzy-parents': { type: 'string' },
+  'force-fold': { type: 'boolean' },
 } as const;

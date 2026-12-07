@@ -57,11 +57,22 @@ export function projectKnowledgeHit(hit: KnowledgeRecord, options: CompactHitOpt
   const nonTrivialScope = hit.entryScope && !(hit.entryScope.length === 1 && hit.entryScope[0] === 'project')
     ? hit.entryScope : undefined;
   const expectedPath = `wiki/${hit.id}.md`;
+  const isFuzzy = hit.recordKind === 'fuzzy' || hit.tier === 'fuzzy';
   return {
     ...(options.idx === undefined ? {} : { idx: options.idx }),
     id,
     ...(!options.omitKind ? { kind: hit.kind } : {}),
     ...(hit.type ? { type: hit.type } : {}),
+    ...(hit.tier && hit.tier !== 'hot' ? { tier: hit.tier } : {}),
+    ...(isFuzzy ? { recordKind: 'fuzzy' as const } : {}),
+    ...(hit.topic ? { topic: hit.topic } : {}),
+    ...(hit.tags?.length ? { tags: hit.tags } : {}),
+    ...(isFuzzy && hit.synthesisMode ? { synthesisMode: hit.synthesisMode } : {}),
+    ...(isFuzzy && hit.fuzzyMemberCount !== undefined ? { fuzzyMemberCount: hit.fuzzyMemberCount } : {}),
+    ...(isFuzzy ? { drilldownHint: `evolve kb search "<query>" --within ${id}` } : {}),
+    ...(!isFuzzy && hit.parentFuzzyIds?.length ? {
+      parentFuzzyIds: hit.parentFuzzyIds.map(fid => shortenEntityId(fid, allIds)),
+    } : {}),
     ...(hit.storageKind === 'wiki' ? { title: hit.title } : {}),
     scope: hit.scope,
     ...(hit.status !== 'active' ? { status: hit.status } : {}),
@@ -77,6 +88,14 @@ export function projectKnowledgeHit(hit: KnowledgeRecord, options: CompactHitOpt
         id: shortenEntityId(item.id, allIds),
         title: item.title,
         direction: item.direction,
+      })),
+    } : {}),
+    ...(hit.expandedMembers?.length ? {
+      expandedMembers: hit.expandedMembers.map(member => ({
+        id: shortenEntityId(member.id, allIds),
+        tier: member.tier,
+        type: member.type,
+        ...projectBody(member.content, member.snippet),
       })),
     } : {}),
     ...projectBody(hit.content, hit.snippet),
@@ -206,7 +225,27 @@ function conflictBadge(item: Record<string, unknown>): string | undefined {
     return '[CONTESTED]';
   }
   if (item.status === 'needs_review') return '[NEEDS_REVIEW]';
+  if (item.recordKind === 'fuzzy' || item.tier === 'fuzzy') {
+    const count = typeof item.fuzzyMemberCount === 'number' ? item.fuzzyMemberCount : undefined;
+    return count !== undefined ? `[FUZZY · ${count} members]` : '[FUZZY]';
+  }
+  if (item.tier === 'deep') return '[DEEP]';
+  if (item.tier === 'warm') return '[WARM]';
   return undefined;
+}
+
+function formatDrilldownLines(item: Record<string, unknown>): string[] {
+  const extra: string[] = [];
+  if (typeof item.drilldownHint === 'string' && item.drilldownHint) {
+    extra.push(`    drilldown: ${item.drilldownHint}`);
+  }
+  if (Array.isArray(item.expandedMembers) && item.expandedMembers.length) {
+    for (const raw of item.expandedMembers as Array<Record<string, unknown>>) {
+      const preview = String(raw.content ?? raw.snippet ?? '').replace(/\s+/g, ' ').trim();
+      extra.push(`    ↳ ${raw.id} (${raw.tier ?? 'deep'}): ${preview}`);
+    }
+  }
+  return extra;
 }
 
 export function renderUnifiedContextCompact(
@@ -225,9 +264,14 @@ export function renderUnifiedContextCompact(
     lines.push('', `[${label}] (${items.length})`);
     for (const item of items) {
       const marker = item.idx === undefined ? '-' : `[${item.idx}]`;
-      const meta = [conflictBadge(item), item.id, item.scope, item.type, item.scene ? `scene: ${item.scene}` : undefined, item.title]
-        .filter(Boolean).join(' | ');
+      const meta = [
+        conflictBadge(item), item.id, item.scope, item.type,
+        item.topic ? `topic: ${item.topic}` : undefined,
+        item.scene ? `scene: ${item.scene}` : undefined,
+        item.title,
+      ].filter(Boolean).join(' | ');
       lines.push(formatLineText(`${marker} ${meta}`, item as { content?: string; snippet?: string; truncated?: boolean }));
+      lines.push(...formatDrilldownLines(item));
     }
   };
 
@@ -264,8 +308,13 @@ export function renderUnifiedMergedCompact(
   for (const item of result.results as Array<Record<string, unknown>>) {
     const marker = item.idx === undefined ? '-' : `[${item.idx}]`;
     const loc = item.loc ?? (item.path && item.startLine ? `${item.path}:${item.startLine}-${item.endLine}` : undefined);
-    const meta = [conflictBadge(item), item.id, item.kind, item.type, item.scope, loc, item.title].filter(Boolean).join(' | ');
+    const meta = [
+      conflictBadge(item), item.id, item.kind, item.type,
+      item.topic ? `topic: ${item.topic}` : undefined,
+      item.scope, loc, item.title,
+    ].filter(Boolean).join(' | ');
     lines.push(formatLineText(`${marker} ${meta}`, item as { content?: string; snippet?: string; truncated?: boolean }));
+    lines.push(...formatDrilldownLines(item));
   }
   return lines.join('\n') + '\n';
 }
@@ -285,8 +334,13 @@ export function renderKbSearchCompact(payload: {
   if (!payload.results.length) return (lines.length ? lines.join('\n') + '\n' : '') + '(no results)\n';
   for (const item of payload.results) {
     const marker = item.idx === undefined ? '-' : `[${item.idx}]`;
-    const meta = [conflictBadge(item), item.id, item.kind, item.type, item.scope, item.title].filter(Boolean).join(' | ');
+    const meta = [
+      conflictBadge(item), item.id, item.kind, item.type,
+      item.topic ? `topic: ${item.topic}` : undefined,
+      item.scope, item.title,
+    ].filter(Boolean).join(' | ');
     lines.push(formatLineText(`${marker} ${meta}`, item as { content?: string; snippet?: string; truncated?: boolean }));
+    lines.push(...formatDrilldownLines(item));
   }
   return lines.join('\n') + '\n';
 }
@@ -314,10 +368,21 @@ export function renderKbGetCompact(value: unknown): string {
     ? (value as { results: Array<Record<string, unknown>> }).results
     : [value as Record<string, unknown>];
   return items.map(item => {
-    const header = [conflictBadge(item), item.id, item.kind, item.type, item.scope, item.title].filter(Boolean).join(' | ');
+    const header = [
+      conflictBadge(item), item.id, item.kind, item.type,
+      item.topic ? `topic: ${item.topic}` : undefined,
+      item.scope, item.title,
+    ].filter(Boolean).join(' | ');
     const loc = item.path && item.startLine ? `\nlocation: ${item.path}:${item.startLine}-${item.endLine}` : '';
     const sources = Array.isArray(item.sources) && item.sources.length ? `\nsources: ${item.sources.join(', ')}` : '';
-    return `[${header}]${loc}${sources}\n${item.content ?? ''}`;
+    const members = Array.isArray(item.fuzzyMembers) && item.fuzzyMembers.length
+      ? '\nmembers:\n' + (item.fuzzyMembers as Array<Record<string, unknown>>).map(m => {
+          const rec = m.member as Record<string, unknown> | undefined;
+          const preview = String(rec?.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+          return `  - ${m.memberId} [${m.state}${rec?.tier ? `/${rec.tier}` : ''}]: ${preview}`;
+        }).join('\n')
+      : '';
+    return `[${header}]${loc}${sources}\n${item.content ?? ''}${members}`;
   }).join('\n---\n') + '\n';
 }
 

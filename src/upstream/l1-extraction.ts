@@ -385,6 +385,7 @@ export function getExtractMemoriesAgentPrompt(mode: MemoryPromptMode = "chat"): 
       '- Do not save the current request, ordinary progress, checklist items, generic confirmation, or routine task state as a long-lived memory. Session/Run or the source transcript already retains them.',
       '- Retain a work_task only when it describes a persistent cross-session blocker or a concrete handoff that cannot be reconstructed from workflow state.',
       '- Prioritize confirmed corrections, non-obvious verified fixes, failure conditions, reproducible methods, and durable project decisions; use correction/error/verified_fix for those explicit categories.',
+      '- Optionally include a concise dynamic "topic" (2–4 words or kebab-case, e.g. "sqlite-wal-locking") and up to 5 lowercase "tags" per memory for hierarchical clustering; omit if unclear.',
       '- A test count or assertion of completion alone does not establish a reusable fix. Preserve evidence IDs and applicability. Return [] when there is no material knowledge.',
     ].join('\n') : EXTRACT_MEMORIES_SYSTEM_PROMPT,
   );

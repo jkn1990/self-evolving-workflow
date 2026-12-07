@@ -203,6 +203,7 @@ export interface PanelDoctorDto {
     maxTokens?: number;
     topP?: number;
     timeoutMs?: number;
+    batchCompare?: boolean;
   };
   hooks: Array<{
     host: MemoryHost;

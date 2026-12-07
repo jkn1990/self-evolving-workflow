@@ -22,6 +22,10 @@ function isAllowedOrigin(origin: string): boolean {
 export {
   assertLoopbackBindHost,
   createPanelServer,
+  PANEL_API_CAPABILITIES,
+  PANEL_API_VERSION,
+  PANEL_TOKEN_ENV,
+  validatePanelToken,
   type PanelHttpServerHandle,
   type PanelHttpServerOptions,
 } from './panel/http-server.js';

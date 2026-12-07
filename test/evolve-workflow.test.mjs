@@ -1261,6 +1261,162 @@ test('evolve update refreshes managed links across secondary worktrees and upgra
   }
 });
 
+test('evolve skill link --host agy manages .agents/skills.json in entries mode, merges custom entries, and protects tracked manifests', () => {
+  const f = bareGitRepo('evolve-link-agy-manifest-');
+  let wtPath;
+  try {
+    f.runCli(['skill', 'install', '--scope', 'project', '--host', 'evolve', '--yes', '--root', f.root]);
+    f.git('add', '.evolve/skills', '.evolve/agents', 'AGENTS.md');
+    f.git('commit', '-qm', 'Initial isolated evolve install');
+
+    const manifestAbs = join(f.root, '.agents', 'skills.json');
+
+    // 1. Fresh entries-mode link for agy creates .agents/skills.json and excludes it in .git/info/exclude
+    const linked = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    const manifestEntry = linked.entries.find(e => e.link_path === '.agents/skills.json');
+    assert.equal(manifestEntry?.status, 'linked');
+    assert.equal(manifestEntry?.link_type, 'manifest');
+    assert.equal(manifestEntry?.target_path, '.evolve/skills');
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), { entries: [{ path: '.evolve/skills' }] });
+    assert.ok(linked.excluded.includes('/.agents/skills.json'));
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: f.root, encoding: 'utf8' }).trim(), '');
+
+    const status = f.runCli(['skill', 'link', 'status', '--host', 'agy', '--root', f.root]);
+    assert.equal(status.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'linked');
+
+    const kept = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    assert.equal(kept.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'kept');
+
+    // Multi-worktree: second worktree auto-creates managed manifest; removing in second keeps shared exclude
+    const manager = new WorktreeManager();
+    const wt = manager.create(f.root, { name: 'wt-agy-manifest' });
+    wtPath = wt.path;
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(wtPath, '.agents', 'skills.json'), 'utf8')),
+      { entries: [{ path: '.evolve/skills' }] },
+    );
+    f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', wtPath], wtPath);
+    assert.equal(existsSync(join(wtPath, '.agents', 'skills.json')), false);
+    assert.match(readFileSync(linked.exclude_path, 'utf8'), /\/\.agents\/skills\.json/);
+
+    manager.remove(wtPath, { force: true, deleteBranch: true, repoRoot: f.root });
+    wtPath = undefined;
+
+    // Removing in primary deletes the managed file and cleans exclude
+    const removed = f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+    assert.equal(removed.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'removed');
+    assert.equal(existsSync(manifestAbs), false);
+    assert.ok(!removed.excluded.includes('/.agents/skills.json'));
+
+    // 2. Existing untracked .agents/skills.json with custom entries + inherits: merge on apply, strip only managed entry on remove
+    mkdirSync(dirname(manifestAbs), { recursive: true });
+    const customDoc = {
+      inherits: [{ path: '/shared/team-skills.json' }],
+      entries: [{ path: 'tools/team-skills' }],
+    };
+    writeFileSync(manifestAbs, JSON.stringify(customDoc, null, 2) + '\n', 'utf8');
+
+    const merged = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    assert.equal(merged.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'linked');
+    assert.ok(!merged.excluded.includes('/.agents/skills.json'));
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), {
+      inherits: [{ path: '/shared/team-skills.json' }],
+      entries: [{ path: 'tools/team-skills' }, { path: '.evolve/skills' }],
+    });
+
+    const unmerged = f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+    assert.equal(unmerged.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'removed');
+    assert.equal(existsSync(manifestAbs), true);
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), customDoc);
+
+    // 3. Git-tracked .agents/skills.json without .evolve/skills -> conflict, file untouched
+    f.git('add', '.agents/skills.json');
+    f.git('commit', '-qm', 'Track custom agy skills manifest');
+    const trackedConflict = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    assert.equal(trackedConflict.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'conflict');
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), customDoc);
+    f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+
+    // Git-tracked .agents/skills.json already containing .evolve/skills -> kept and untouched on remove
+    const trackedWithEvolve = { entries: [{ path: 'tools/team-skills' }, { path: './.evolve/skills/' }] };
+    writeFileSync(manifestAbs, JSON.stringify(trackedWithEvolve, null, 2) + '\n', 'utf8');
+    f.git('add', '.agents/skills.json');
+    f.git('commit', '-qm', 'Include .evolve/skills in tracked manifest');
+    const trackedKept = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    assert.equal(trackedKept.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'kept');
+    assert.ok(!trackedKept.excluded.includes('/.agents/skills.json'));
+    f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), trackedWithEvolve);
+
+    // 4. Dir mode for agy does not create or require .agents/skills.json
+    f.git('rm', '-q', '.agents/skills.json');
+    f.git('commit', '-qm', 'Remove tracked manifest');
+    const dirLinked = f.runCli(['skill', 'link', '--host', 'agy', '--mode', 'dir', '--root', f.root]);
+    assert.equal(dirLinked.mode, 'dir');
+    assert.equal(existsSync(manifestAbs), false);
+    const dirStatus = f.runCli(['skill', 'link', 'status', '--host', 'agy', '--root', f.root]);
+    assert.equal(dirStatus.entries.some(e => e.link_path === '.agents/skills.json'), false);
+    f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+
+    // 5. Foreign .agents/skills junction: conflict preserved, manifest still applied, reported in status, and cleanly removed
+    const foreignSkillsDir = join(f.root, 'team-external-skills');
+    mkdirSync(foreignSkillsDir, { recursive: true });
+    mkdirSync(join(f.root, '.agents'), { recursive: true });
+    symlinkSync(foreignSkillsDir, join(f.root, '.agents', 'skills'), process.platform === 'win32' ? 'junction' : 'dir');
+    const foreignApply = f.runCli(['skill', 'link', '--host', 'agy', '--mode', 'entries', '--root', f.root]);
+    assert.equal(foreignApply.entries.find(e => e.link_path === '.agents/skills')?.status, 'conflict');
+    assert.equal(foreignApply.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'linked');
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), { entries: [{ path: '.evolve/skills' }] });
+
+    const foreignStatus = f.runCli(['skill', 'link', 'status', '--host', 'agy', '--root', f.root]);
+    assert.equal(foreignStatus.entries.find(e => e.link_path === '.agents/skills')?.status, 'conflict');
+    assert.equal(foreignStatus.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'linked');
+
+    const foreignRemoved = f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+    assert.equal(foreignRemoved.entries.find(e => e.link_path === '.agents/skills')?.status, 'conflict');
+    assert.equal(foreignRemoved.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'removed');
+    assert.equal(existsSync(manifestAbs), false);
+    assert.equal(lstatSync(join(f.root, '.agents', 'skills')).isSymbolicLink(), true);
+    rmSync(join(f.root, '.agents', 'skills'), { recursive: true, force: true, ...RM_RETRY_OPTIONS });
+    rmSync(foreignSkillsDir, { recursive: true, force: true, ...RM_RETRY_OPTIONS });
+
+    // 6. Force-adding a generated manifest and then removing releases /.agents/skills.json from info/exclude
+    const genAgain = f.runCli(['skill', 'link', '--host', 'agy', '--mode', 'entries', '--root', f.root]);
+    assert.ok(genAgain.excluded.includes('/.agents/skills.json'));
+    f.git('add', '-f', '.agents/skills.json');
+    f.git('commit', '-qm', 'Force-track generated manifest');
+    const removedTracked = f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+    assert.ok(!removedTracked.excluded.includes('/.agents/skills.json'));
+    assert.equal(existsSync(manifestAbs), true);
+    f.git('rm', '-q', '.agents/skills.json');
+    f.git('commit', '-qm', 'Clean force-tracked manifest');
+
+    // 7. Cross-worktree protection: generated manifest in second worktree does not hide untracked custom manifest in primary
+    const wtCustom = manager.create(f.root, { name: 'wt-agy-custom-exclude' });
+    wtPath = wtCustom.path;
+    mkdirSync(dirname(manifestAbs), { recursive: true });
+    writeFileSync(manifestAbs, JSON.stringify({ entries: [{ path: 'tools/primary-custom' }] }, null, 2) + '\n', 'utf8');
+    const wtApplied = f.runCli(['skill', 'link', '--host', 'agy', '--mode', 'entries', '--root', wtPath], wtPath);
+    assert.equal(wtApplied.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'linked');
+    assert.ok(!wtApplied.excluded.includes('/.agents/skills.json'));
+    assert.ok(wtApplied.warnings.some(w => /info\/exclude/.test(w)));
+    assert.match(execFileSync('git', ['status', '--porcelain', '-uall'], { cwd: f.root, encoding: 'utf8' }), /\.agents\/skills\.json/);
+    f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', wtPath], wtPath);
+    manager.remove(wtPath, { force: true, deleteBranch: true, repoRoot: f.root });
+    wtPath = undefined;
+    rmSync(manifestAbs, { force: true, ...RM_RETRY_OPTIONS });
+  } finally {
+    if (wtPath && existsSync(wtPath)) {
+      try {
+        new WorktreeManager().remove(wtPath, { force: true, deleteBranch: true, repoRoot: f.root });
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    f.cleanup();
+  }
+});
+
 test('ew-prototype dual-track workflows, offline Node engines, and pruned ew-impeccable handoff operate end-to-end', () => {
   const f = fixture('evolve-prototype-dual-', ['ew-impeccable', 'ew-prototype']);
   try {
@@ -1446,6 +1602,41 @@ test('ew-prototype dual-track workflows, offline Node engines, and pruned ew-imp
     assert.equal(upstreamProtoBody.architecture?.chosen_stack, 'Tauri + Rust');
     assert.ok(upstreamProtoBody.architecture?.architecture_template_evidence?.length > 0);
     assert.equal(upstreamProtoBody.frontend?.reference_brand, 'linear.app');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('evolve skill link --host agy migration from skills/ to .evolve/skills does not claim pre-existing user declaration', () => {
+  const f = bareGitRepo('evolve-link-agy-migrate-');
+  try {
+    f.write('skills/ew-legacy/SKILL.md', '---\nname: ew-legacy\n---\n# Legacy\n');
+    f.git('add', 'skills/ew-legacy/SKILL.md');
+    f.git('commit', '-qm', 'Initial legacy skills layout');
+
+    const manifestAbs = join(f.root, '.agents', 'skills.json');
+    mkdirSync(dirname(manifestAbs), { recursive: true });
+    writeFileSync(manifestAbs, JSON.stringify({ entries: [{ path: '.evolve/skills' }] }, null, 2) + '\n', 'utf8');
+
+    const first = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    assert.equal(first.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'linked');
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), {
+      entries: [{ path: '.evolve/skills' }, { path: 'skills' }],
+    });
+
+    f.write('.evolve/skills/ew-orchestrate/SKILL.md', '---\nname: ew-orchestrate\n---\n# Isolated\n');
+    const migrated = f.runCli(['skill', 'link', '--host', 'agy', '--root', f.root]);
+    assert.equal(migrated.entries.find(e => e.link_path === '.agents/skills.json')?.status, 'kept');
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), {
+      entries: [{ path: '.evolve/skills' }],
+    });
+
+    // Subsequent remove must preserve the user's pre-existing .evolve/skills declaration
+    f.runCli(['skill', 'link', 'remove', '--host', 'agy', '--root', f.root]);
+    assert.equal(existsSync(manifestAbs), true);
+    assert.deepEqual(JSON.parse(readFileSync(manifestAbs, 'utf8')), {
+      entries: [{ path: '.evolve/skills' }],
+    });
   } finally {
     f.cleanup();
   }

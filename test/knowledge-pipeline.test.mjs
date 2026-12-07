@@ -268,3 +268,191 @@ test('R4 fixes: nested savepoints, not_applicable feedback parity, corrupt job/r
   assert.doesNotMatch(startNotice, /harvest session <id>|--project <project-id>.*harvest session/);
   assert.match(startNotice, /evolve kb harvest session sess-unharvested --project "fixture-proj"/);
 });
+
+test('Harvest emits per-session, per-batch extract, and per-candidate compare progress to stderr without polluting stdout JSON', async t => {
+  const root = temp(t);
+  const home = join(root, 'home');
+  mkdirSync(home);
+  mkdirSync(join(root, 'wiki', 'entries'), { recursive: true });
+  writeFileSync(
+    join(root, 'wiki', 'entries', 'existing.md'),
+    '---\nid: entries/existing\ntitle: Existing\nmode: reference\nstatus: active\nscope: [project]\nsources: [seed]\n---\n\nAlways validate harvest progress lines.\n',
+  );
+  const wiki = new Wiki(root);
+  wiki.build();
+
+  const store = new WorkflowStore(root);
+  const memory = new MemoryStore(defaultMemoryDbPath(root));
+  try {
+    store.open('prog-sess', 'Verify serial harvest progress events', 'Done', [
+      { id: 'd1', command: '', args: [], kind: 'decision', decision_ref: 'r1' },
+    ], { actor: 'test' });
+    store.decide('prog-sess', 'r1', 'proceed', 'Approved progress reporting', { actor: 'test', evidence: ['test:ok'] });
+    await memory.put({ id: 'm-a', session: 'prog-sess', type: 'work_method', content: 'A'.repeat(900), sourceMessageIds: ['ev:a'] });
+    await memory.put({ id: 'm-b', session: 'prog-sess', type: 'work_method', content: 'B'.repeat(900), sourceMessageIds: ['ev:b'] });
+    store.completeSession('prog-sess', { actor: 'test', requestId: 'fin-prog' }, 'prog-proj');
+  } finally {
+    memory.close();
+    store.close();
+  }
+
+  let callCount = 0;
+  const server = createServer(async (request, response) => {
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    callCount++;
+    const body = JSON.parse(raw);
+    const sys = String(body.messages?.[0]?.content ?? '');
+    const content = sys.includes('Compare a proposed Wiki method')
+      ? '[]'
+      : JSON.stringify([{
+        memories: [{
+          type: 'work_method',
+          content: `Validate harvest progress line batch ${callCount} cleanly.`,
+          source_message_ids: ['session:objective'],
+        }],
+      }]);
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  for (const key of Object.keys(env)) if (key.startsWith('AGENT_MEMORY_LLM_') || key.startsWith('AGENT_MEMORY_COMPARE_')) delete env[key];
+  Object.assign(env, {
+    AGENT_MEMORY_LLM_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
+    AGENT_MEMORY_LLM_MODEL: 'fixture',
+    AGENT_MEMORY_LLM_TIMEOUT_MS: '5000',
+    AGENT_MEMORY_MAX_PROMPT_CHARS: '1800',
+  });
+
+  const cli = fileURLToPath(new URL('../dist/workflow-cli.js', import.meta.url));
+  const { stdout, stderr } = await promisify(execFile)(
+    process.execPath,
+    [cli, '--root', root, 'kb', 'harvest', 'pending'],
+    { cwd: root, env, timeout: 15000 },
+  );
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.results.length, 1);
+  assert.equal(parsed.errors.length, 0);
+  assert.match(stderr, /\[harvest\] session 1\/1 prog-sess start/);
+  assert.match(stderr, /\[harvest\] prog-sess extract 1\/\d+ start/);
+  assert.match(stderr, /\[harvest\] prog-sess extract 1\/\d+ done/);
+  assert.match(stderr, /\[harvest\] prog-sess compare 1\/\d+ start/);
+  assert.match(stderr, /\[harvest\] prog-sess compare 1\/\d+ done/);
+  assert.match(stderr, /\[harvest\] session 1\/1 prog-sess done/);
+});
+
+test('Opt-in --batch-compare packs Wiki relation checks with short cid mapping and falls back on malformed batch output', async t => {
+  const root = temp(t);
+  const home = join(root, 'home');
+  mkdirSync(home);
+  mkdirSync(join(root, 'wiki', 'entries'), { recursive: true });
+  writeFileSync(
+    join(root, 'wiki', 'entries', 'existing.md'),
+    '---\nid: entries/existing\ntitle: Existing\nmode: reference\nstatus: active\nscope: [project]\nsources: [seed]\n---\n\nAlways validate harvest progress lines and batch compare fallback.\n',
+  );
+  const wiki = new Wiki(root);
+  wiki.build();
+
+  const store = new WorkflowStore(root);
+  try {
+    store.open('batch-sess', 'Verify opt-in batch compare mode', 'Done', [
+      { id: 'd1', command: '', args: [], kind: 'decision', decision_ref: 'r1' },
+    ], { actor: 'test' });
+    store.decide('batch-sess', 'r1', 'proceed', 'Approved', { actor: 'test', evidence: ['test:ok'] });
+    store.completeSession('batch-sess', { actor: 'test', requestId: 'fin-batch' }, 'batch-proj');
+
+    store.open('fallback-sess', 'Verify batch compare fallback', 'Done', [
+      { id: 'd2', command: '', args: [], kind: 'decision', decision_ref: 'r2' },
+    ], { actor: 'test' });
+    store.decide('fallback-sess', 'r2', 'proceed', 'Approved fallback', { actor: 'test', evidence: ['test:ok2'] });
+    store.completeSession('fallback-sess', { actor: 'test', requestId: 'fin-fallback' }, 'batch-proj');
+  } finally {
+    store.close();
+  }
+
+  let batchCompareCalls = 0;
+  let malformedBatchCalls = 0;
+  let fallbackSingleCalls = 0;
+  let forceMalformedBatch = false;
+  const server = createServer(async (request, response) => {
+    let raw = '';
+    for await (const chunk of request) raw += chunk;
+    const body = JSON.parse(raw);
+    const sys = String(body.messages?.[0]?.content ?? '');
+    let content;
+    if (sys.includes('Compare each proposed Wiki candidate')) {
+      if (forceMalformedBatch) {
+        malformedBatchCalls++;
+        // Valid cid but missing entry id must still fail strict per-item validation,
+        // triggering format retry and clean fallback to per-item compare.
+        content = JSON.stringify([{ cid: 'c1', relation: 'conflict' }]);
+      } else {
+        batchCompareCalls++;
+        const payload = JSON.parse(String(body.messages?.[1]?.content ?? '{}'));
+        assert.equal(payload.candidates.length, 3);
+        assert.equal(payload.candidates[0].cid, 'c1');
+        assert.equal(payload.candidates[2].cid, 'c3');
+        content = JSON.stringify([
+          { cid: 'c1', id: 'entries/existing', relation: 'overlap' },
+          { cid: 'c3', id: 'entries/existing', relation: 'conflict' },
+        ]);
+      }
+    } else if (sys.includes('Compare a proposed Wiki method')) {
+      fallbackSingleCalls++;
+      const payload = JSON.parse(String(body.messages?.[1]?.content ?? '{}'));
+      content = String(payload.content).includes('Never validate')
+        ? JSON.stringify([{ id: 'entries/existing', relation: 'conflict' }])
+        : '[]';
+    } else {
+      content = JSON.stringify([{
+        memories: [
+          { type: 'work_method', content: 'Validate harvest progress lines in CI.', source_message_ids: ['session:objective'] },
+          { type: 'work_method', content: 'Keep batch compare fallback isolated per batch.', source_message_ids: ['session:objective'] },
+          { type: 'work_method', content: 'Never validate harvest progress lines in CI.', source_message_ids: ['session:objective'] },
+        ],
+      }]);
+    }
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  for (const key of Object.keys(env)) if (key.startsWith('AGENT_MEMORY_LLM_') || key.startsWith('AGENT_MEMORY_COMPARE_')) delete env[key];
+  Object.assign(env, {
+    AGENT_MEMORY_LLM_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
+    AGENT_MEMORY_LLM_MODEL: 'fixture',
+  });
+
+  const cli = fileURLToPath(new URL('../dist/workflow-cli.js', import.meta.url));
+  const { stdout, stderr } = await promisify(execFile)(
+    process.execPath,
+    [cli, '--root', root, 'kb', 'harvest', 'session', 'batch-sess', '--batch-compare', '--timeout-ms', '15000'],
+    { cwd: root, env, timeout: 15000 },
+  );
+  const parsed = JSON.parse(stdout);
+  assert.equal(batchCompareCalls, 1);
+  assert.equal(parsed.candidates.length, 3);
+  assert.equal(parsed.candidates[0].related_entries?.[0]?.relation, 'overlap');
+  assert.equal(parsed.candidates[1].related_entries, undefined);
+  assert.equal(parsed.candidates[2].related_entries?.[0]?.relation, 'conflict');
+  assert.match(stderr, /\[harvest\] batch-sess compare-batch 1\/1 start \(3 candidates, 1 entries\)/);
+  assert.match(stderr, /\[harvest\] batch-sess compare-batch 1\/1 done/);
+
+  forceMalformedBatch = true;
+  const fallbackRun = await promisify(execFile)(
+    process.execPath,
+    [cli, '--root', root, 'kb', 'harvest', 'session', 'fallback-sess', '--batch-compare'],
+    { cwd: root, env, timeout: 15000 },
+  );
+  const fallbackParsed = JSON.parse(fallbackRun.stdout);
+  assert.equal(malformedBatchCalls, 2); // initial + 1 format retry
+  assert.equal(fallbackSingleCalls, 3); // fell back to 3 per-item compares
+  assert.equal(fallbackParsed.candidates[2].related_entries?.[0]?.relation, 'conflict');
+});

@@ -8,7 +8,8 @@ export type AgentMemoryPromptKind =
   | 'wiki-analysis'
   | 'wiki-generate'
   | 'wiki-merge'
-  | 'wiki-append';
+  | 'wiki-append'
+  | 'fuzzy-consolidate';
 
 export interface AgentMemoryPrompt {
   kind: AgentMemoryPromptKind;
@@ -26,6 +27,7 @@ const labels: Record<AgentMemoryPromptKind, string> = {
   'wiki-generate': 'wiki-generate',
   'wiki-merge': 'merge-rewrite',
   'wiki-append': 'merge-append',
+  'fuzzy-consolidate': 'fuzzy-consolidate',
 };
 
 const sharedContract = [
@@ -74,6 +76,24 @@ export function buildWikiRelationPrompt(): AgentMemoryPrompt {
   ].join('\n'));
 }
 
+export function buildWikiBatchRelationPrompt(): AgentMemoryPrompt {
+  return createAgentMemoryPrompt('wiki-relation', [
+    'Compare each proposed Wiki candidate against the supplied active entries.',
+    'Use conflict only when instructions or conclusions disagree under overlapping conditions. Use overlap for the same method or partially overlapping guidance. Omit merely related topics.',
+    'Return exactly a JSON array of {"cid":"supplied candidate cid","id":"supplied entry ID","relation":"conflict|overlap"}. Use only supplied cid, id and relation values. Return [] when no candidate has a conflict or overlap.',
+  ].join('\n'));
+}
+
 export function buildWikiMergePrompt(kind: 'wiki-merge' | 'wiki-append', instructions: string): AgentMemoryPrompt {
   return createAgentMemoryPrompt(kind, instructions);
+}
+
+export function buildFuzzyConsolidatePrompt(): AgentMemoryPrompt {
+  return createAgentMemoryPrompt('fuzzy-consolidate', [
+    'Consolidate a cluster of related episodic memories into a single compact fuzzy memory summary that serves as a high-signal index for future retrieval.',
+    'Do NOT fabricate facts or omit critical technical anchors (file paths, error codes, identifiers, constraints, or conditions).',
+    'If any supplied memories genuinely contradict each other under overlapping conditions, list their exact IDs in conflict_ids instead of blending conflicting claims.',
+    'Return ONLY a JSON object with this exact shape: {"topic":"short-topic-slug-or-name","tags":["tag1","tag2"],"summary":"concise multi-fact outline preserving key anchors","conflict_ids":["optional conflicting memory ID"]}.',
+    'Keep topic concise (2-5 words or kebab-case), tags up to 6 lowercase keywords, and summary under 600 characters in the primary language of the supplied memories.',
+  ].join('\n'));
 }

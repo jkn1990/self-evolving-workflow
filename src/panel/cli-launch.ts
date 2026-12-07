@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process';
 import { InputError } from '../common.js';
-import { createPanelServer } from './http-server.js';
+import {
+  createPanelServer,
+  PANEL_API_VERSION,
+  PANEL_TOKEN_ENV,
+} from './http-server.js';
 
 function parsePortOption(raw: unknown): number {
   if (raw === undefined || raw === false || raw === '') return 0;
@@ -44,11 +48,18 @@ export async function launchPanelCli(
 ): Promise<void> {
   const host = typeof values.host === 'string' && values.host.trim() ? values.host.trim() : '127.0.0.1';
   const port = parsePortOption(values.port);
-  const handle = createPanelServer(root, { host, port, globalRoot });
+  const envToken = process.env[PANEL_TOKEN_ENV];
+  const handle = createPanelServer(root, {
+    host,
+    port,
+    globalRoot,
+    ...(envToken !== undefined && envToken !== '' ? { token: envToken } : {}),
+  });
   const info = await handle.start();
 
   const summary = {
     schema_version: 'evolve-panel-server/1.0',
+    apiVersion: PANEL_API_VERSION,
     status: 'listening',
     url: info.url,
     host: info.host,

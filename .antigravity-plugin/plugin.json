@@ -2,7 +2,7 @@
   "name": "self-evolving-workflow",
   "displayName": "Self-Evolving Workflow",
   "description": "Self-Evolving Workflow: Session/Run orchestration, local code graph, Markdown wiki, episodic memory, and skill evolution.",
-  "version": "0.10.0",
+  "version": "0.12.0",
   "author": "catlog22",
   "repository": "https://github.com/catlog22/self-evolving-workflow",
   "logo": "assets/logo.svg",

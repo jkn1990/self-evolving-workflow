@@ -25,6 +25,7 @@ export interface KnowledgeLintFinding {
     | 'subset_duplicate'
     | 'needs_review'
     | 'stale_knowledge'
+    | 'consolidation_candidate'
     | 'bloated_memory'
     | 'broken_wikilink'
     | 'orphan_page'
@@ -49,6 +50,10 @@ export interface KnowledgeLintReport {
     wiki_contested: number;
     wiki_stale: number;
     episodic_total: number;
+    episodic_hot: number;
+    episodic_warm: number;
+    episodic_fuzzy: number;
+    episodic_deep: number;
     episodic_stale: number;
     episodic_superseded: number;
     episodic_bloated: number;
@@ -89,11 +94,15 @@ function extractRepoPathAnchors(text: string): string[] {
   return [...paths];
 }
 
-function listAllMemories(layer: KnowledgeLayer, status: 'active' | 'non_active' | 'all' = 'active'): MemoryRecord[] {
+function listAllMemories(
+  layer: KnowledgeLayer,
+  status: 'active' | 'non_active' | 'all' = 'active',
+  tier: 'all' | 'top' = 'all',
+): MemoryRecord[] {
   if (!layer.memory) return [];
   const all: MemoryRecord[] = [];
   for (let page = 1; ; page++) {
-    const batch = layer.memory.list({ limit: 100, page, status });
+    const batch = layer.memory.list({ limit: 100, page, status, tier });
     all.push(...batch.results);
     if (!batch.pagination || batch.pagination.nextPage === null) break;
   }
@@ -119,6 +128,10 @@ export function lintKnowledge(options: {
   let wikiFreshnessSum = 0;
 
   let episodicTotal = 0;
+  let episodicHot = 0;
+  let episodicWarm = 0;
+  let episodicFuzzy = 0;
+  let episodicDeep = 0;
   let episodicStale = 0;
   let episodicSuperseded = 0;
   let episodicBloated = 0;
@@ -326,11 +339,29 @@ export function lintKnowledge(options: {
     }
 
     if (layer.memory) {
-      const memories = listAllMemories(layer, 'active');
-      episodicSuperseded += listAllMemories(layer, 'non_active').length;
+      const memories = listAllMemories(layer, 'active', 'all');
+      episodicSuperseded += listAllMemories(layer, 'non_active', 'all').length;
       const usageMap = layer.memory.getUsageMap();
+      const topAtomics = memories.filter(m => m.recordKind !== 'fuzzy' && m.tier !== 'deep');
+      const memConflicts = findCorpusConflicts(
+        topAtomics.map(mem => ({ id: mem.id, content: mem.content })),
+        { maxPairs: 300, includeContainment: true },
+      );
+      const conflictedMemIds = new Set<string>();
+      for (const conflict of memConflicts) {
+        if (conflict.relation === 'conflict') {
+          conflictedMemIds.add(conflict.leftId);
+          conflictedMemIds.add(conflict.rightId);
+        }
+      }
+      const consolidationPool: MemoryRecord[] = [];
       for (const mem of memories) {
         episodicTotal++;
+        if (mem.tier === 'fuzzy') episodicFuzzy++;
+        else if (mem.tier === 'deep') episodicDeep++;
+        else if (mem.tier === 'warm') episodicWarm++;
+        else episodicHot++;
+
         const usage = usageMap.get(mem.id);
         if (usage) {
           hitCounts.push(usage.searchHits);
@@ -353,7 +384,7 @@ export function lintKnowledge(options: {
             scope: layer.scope,
             targets: [mem.id],
             evidence: `Episodic ${mem.id.slice(0, 12)} received negative feedback (ineffective=${ineffectiveCount}, conflict=${conflictCount})`,
-            suggested_action: `Inspect with evolve kb get ${mem.id.slice(0, 12)}; update, supersede, or delete if obsolete.`,
+            suggested_action: `Inspect with evolve kb get ${mem.id.slice(0, 12)}; update, supersede, or delete if conflicting/obsolete.`,
           });
         }
         if (mem.content.length > 8000) {
@@ -370,7 +401,7 @@ export function lintKnowledge(options: {
           });
         }
         const factor = computeDecayFactor({
-          kind: 'episodic',
+          kind: mem.recordKind === 'fuzzy' ? 'fuzzy' : 'episodic',
           contentChangedAt: changedAt,
           readCount,
           helpfulCount: usage?.helpfulCount ?? 0,
@@ -379,8 +410,12 @@ export function lintKnowledge(options: {
           nowMs,
         });
         episodicFreshnessSum += factor;
-        if (isStaleDecayFactor(factor)) {
+        if (mem.tier !== 'deep' && isStaleDecayFactor(factor)) {
           episodicStale++;
+          const hasConflict = conflictedMemIds.has(mem.id) || conflictCount > 0;
+          if (!hasConflict && mem.recordKind !== 'fuzzy' && mem.priority !== -1) {
+            consolidationPool.push(mem);
+          }
           findings.push({
             id: stableFindingId('stale_episodic', layer.scope, mem.id),
             severity: 'P2',
@@ -388,15 +423,25 @@ export function lintKnowledge(options: {
             storageKind: 'memory',
             scope: layer.scope,
             targets: [mem.id],
-            evidence: `Episodic ${mem.id.slice(0, 12)} freshness=${factor.toFixed(2)} (< 0.50), read_count=${readCount}`,
-            suggested_action: `Inspect with evolve kb get ${mem.id.slice(0, 12)}; delete, supersede, or update if obsolete.`,
+            evidence: `Episodic ${mem.id.slice(0, 12)} (${mem.tier}) freshness=${factor.toFixed(2)} (< 0.50), read_count=${readCount}`,
+            suggested_action: hasConflict
+              ? `Inspect conflicting memory via evolve kb get ${mem.id.slice(0, 12)}; supersede or delete if invalid.`
+              : `Consolidate non-conflicting cold memories into fuzzy summaries via evolve kb consolidate (avoid deleting valid history).`,
           });
         }
       }
-      const memConflicts = findCorpusConflicts(
-        memories.map(mem => ({ id: mem.id, content: mem.content })),
-        { maxPairs: 300, includeContainment: true },
-      );
+      if (consolidationPool.length >= 3) {
+        findings.push({
+          id: stableFindingId('consolidation_candidate', layer.scope, String(consolidationPool.length)),
+          severity: 'P2',
+          category: 'consolidation_candidate',
+          storageKind: 'memory',
+          scope: layer.scope,
+          targets: consolidationPool.slice(0, 10).map(item => item.id),
+          evidence: `${consolidationPool.length} non-conflicting cold episodic memories are eligible for fuzzy consolidation`,
+          suggested_action: `Run evolve kb consolidate --mode auto --dry-run to preview dynamic fuzzy summaries without deleting original memories.`,
+        });
+      }
       for (const conflict of memConflicts) {
         const isContainment = conflict.reason === 'subset_containment';
         findings.push({
@@ -413,7 +458,9 @@ export function lintKnowledge(options: {
           evidence: `Episodic ${conflict.leftId.slice(0, 12)} vs ${conflict.rightId.slice(0, 12)}: ${conflict.reason} (score=${conflict.score.toFixed(2)})`,
           suggested_action: isContainment
             ? `Inspect both records via evolve kb get and consolidate or supersede the redundant subset memory.`
-            : `Inspect both records via evolve kb get and update, supersede, or delete the outdated episodic memory.`,
+            : conflict.relation === 'conflict'
+              ? `Inspect conflicting records via evolve kb get and supersede or delete the invalid episodic memory.`
+              : `Inspect duplicate records via evolve kb get and consolidate via evolve kb consolidate or supersede.`,
         });
       }
     }
@@ -453,6 +500,10 @@ export function lintKnowledge(options: {
       wiki_contested: wikiContested,
       wiki_stale: wikiStale,
       episodic_total: episodicTotal,
+      episodic_hot: episodicHot,
+      episodic_warm: episodicWarm,
+      episodic_fuzzy: episodicFuzzy,
+      episodic_deep: episodicDeep,
       episodic_stale: episodicStale,
       episodic_superseded: episodicSuperseded,
       episodic_bloated: episodicBloated,
@@ -480,7 +531,7 @@ export function lintKnowledge(options: {
 export function renderKbLintCompact(report: KnowledgeLintReport): string {
   const { summary, freshness, usage, findings } = report;
   const lines = [
-    `kb lint | scope: ${report.scope} | wiki: ${summary.wiki_active} active, ${summary.wiki_stale} stale, ${summary.wiki_needs_review} review | episodic: ${summary.episodic_total} total, ${summary.episodic_stale} stale`,
+    `kb lint | scope: ${report.scope} | wiki: ${summary.wiki_active} active, ${summary.wiki_stale} stale, ${summary.wiki_needs_review} review | episodic: ${summary.episodic_total} total (hot=${summary.episodic_hot}, warm=${summary.episodic_warm}, fuzzy=${summary.episodic_fuzzy}, deep=${summary.episodic_deep}), ${summary.episodic_stale} stale`,
     `freshness: wiki=${freshness.wiki_avg.toFixed(2)}, episodic=${freshness.episodic_avg.toFixed(2)} | hits=${usage.search_hits_total}, reads=${usage.read_count_total} | findings: ${summary.findings_total} (P0=${summary.p0}, P1=${summary.p1}, P2=${summary.p2})`,
   ];
   if (!findings.length) {

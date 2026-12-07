@@ -68,6 +68,15 @@ export async function runKnowledgeCli(argv: string[], invocation: 'evolve' = 'ev
   if (filteringRecords && status !== undefined && !['active', 'deprecated', 'needs_review', 'all'].includes(status)) {
     throw new InputError('Invalid knowledge status');
   }
+  const tier = values.tier as KnowledgeFilters['tier'];
+  if (tier !== undefined && !['hot', 'warm', 'fuzzy', 'deep', 'top', 'all'].includes(tier)) {
+    throw new InputError('tier must be hot, warm, fuzzy, deep, top or all');
+  }
+  const recordKind = values['record-kind'] as KnowledgeFilters['recordKind'];
+  if (recordKind !== undefined && !['atomic', 'fuzzy', 'all'].includes(recordKind)) {
+    throw new InputError('record-kind must be atomic, fuzzy or all');
+  }
+  const tagList = values.tag as string[] | undefined;
   if (values.reads && values['trace-file'] && values.reads !== values['trace-file']) {
     throw new InputError('Use either --reads or --trace-file, not both');
   }
@@ -102,6 +111,9 @@ export async function runKnowledgeCli(argv: string[], invocation: 'evolve' = 'ev
     repository: contextValues.repository, keyword: contextValues.keyword,
     includePathScoped: contextValues.includePathScoped, includeHistory: values.history, resolved: values.resolved,
     type: values.type, scene: values.scene, session: values['memory-session'] ?? values.session,
+    tier, recordKind, topic: values.topic, tag: tagList?.[0],
+    withinFuzzyId: values.within, expandFuzzy: Boolean(values['expand-fuzzy']),
+    includeMembers: Boolean(values.members),
     limit, page, hop, knowledgeReads, fromSearchId: values['from-search'],
     telemetrySession: values.session,
   };

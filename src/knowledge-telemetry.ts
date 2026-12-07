@@ -13,7 +13,7 @@ import { readWikiPages } from './wiki.js';
 export type TelemetryCommand = 'search_context' | 'search_merged' | 'kb_search';
 export type UsageEventType = 'hit' | 'read' | 'feedback';
 export type ConflictStatus = 'open' | 'contested' | 'resolved_superseded' | 'resolved_merged' | 'dismissed';
-export type LineageRelation = 'supersedes' | 'merges' | 'splits' | 'promotes_to';
+export type LineageRelation = 'supersedes' | 'merges' | 'splits' | 'promotes_to' | 'consolidates' | 'promotes_tier';
 
 export interface QueryReturnedItem {
   id: string;
@@ -67,7 +67,7 @@ export interface ConflictUpsertInput {
   relation: string;
   reason: string;
   score?: number;
-  detectedBy: 'kb_add' | 'kb_lint' | 'kb_harvest' | 'kb_feedback' | 'wiki_change' | 'manual';
+  detectedBy: 'kb_add' | 'kb_lint' | 'kb_harvest' | 'kb_feedback' | 'wiki_change' | 'kb_consolidate' | 'manual';
   status?: ConflictStatus;
   evidence?: readonly string[];
   now?: string;
@@ -766,6 +766,9 @@ export function getKnowledgeLineage(root: string, entryId: string): {
   merged_into: LineageRecord[];
   promotes_to: LineageRecord[];
   promoted_from: LineageRecord[];
+  consolidates: LineageRecord[];
+  consolidated_into: LineageRecord[];
+  tier_promotions: LineageRecord[];
   conflicts: ConflictRecord[];
 } {
   const edges = listLineageEdges(root, entryId);
@@ -777,6 +780,9 @@ export function getKnowledgeLineage(root: string, entryId: string): {
     merged_into: edges.filter(edge => edge.to_id === entryId && edge.relation === 'merges'),
     promotes_to: edges.filter(edge => edge.from_id === entryId && edge.relation === 'promotes_to'),
     promoted_from: edges.filter(edge => edge.to_id === entryId && edge.relation === 'promotes_to'),
+    consolidates: edges.filter(edge => edge.from_id === entryId && edge.relation === 'consolidates'),
+    consolidated_into: edges.filter(edge => edge.to_id === entryId && edge.relation === 'consolidates'),
+    tier_promotions: edges.filter(edge => edge.relation === 'promotes_tier' && (edge.from_id === entryId || edge.to_id === entryId)),
     conflicts: listConflicts(root, { status: 'all', entryId }),
   };
 }
@@ -1294,8 +1300,12 @@ export function computeKnowledgeAnalytics(options: {
     merges: 0,
     splits: 0,
     promotes_to: 0,
+    consolidates: 0,
+    promotes_tier: 0,
   };
-  for (const edge of allLineage) byRelation[edge.relation]++;
+  for (const edge of allLineage) {
+    if (edge.relation in byRelation) byRelation[edge.relation]++;
+  }
 
   const openConflicts = allConflicts.filter(item => item.status === 'open');
   const contestedConflicts = allConflicts.filter(item => item.status === 'contested');

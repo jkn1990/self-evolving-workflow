@@ -3,8 +3,8 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
-  harvestCompletion, harvestConversation, publishReference, readCloseoutCandidate, readCompletionReceipts,
-  readHarvest, readSkillCompletions, recordCandidateRoute, recordSkillCompletion,
+  formatHarvestProgress, harvestCompletion, harvestConversation, publishReference, readCloseoutCandidate, readCompletionReceipts,
+  readHarvest, readSkillCompletions, recordCandidateRoute, recordSkillCompletion, type HarvestOptions,
 } from '../closeout.js';
 import { CodeGraph } from '../code.js';
 import { InputError, NotFoundError, evolvePath, requireText } from '../common.js';
@@ -27,7 +27,11 @@ import {
   drainMemoryHookJobs, enqueueMemoryHook, hasPendingMemoryHookJobs, readMemoryHookJobs, retryMemoryHookJobs, startMemoryHookWorker,
 } from '../memory-hook-jobs.js';
 import { acknowledgeReminders, findUnharvestedSessions, readReminders } from '../memory-reminders.js';
-import { defaultMemoryDbPath, MemoryStore, type ConversationMessage } from '../memory.js';
+import { defaultMemoryDbPath, MemoryStore, type ConversationMessage, type MemoryTier } from '../memory.js';
+import {
+  consolidateMemories, renderConsolidateCompact, type ConsolidationMode,
+} from '../memory-consolidate.js';
+import { createModelClient } from '../upstream/llm.js';
 import { drainNativeCloseouts, hasPendingNativeCloseouts, nativeCloseoutStatus, processNativeCloseout } from '../native-closeout.js';
 import {
   evolveSessionReceipt, readEvolveSessions, readNativeCloseoutJobs, workflowDbPath,
@@ -177,6 +181,11 @@ async function handleKbCrud(env: KnowledgeCliEnv): Promise<void> {
     session: typeof values.session === 'string' ? values.session : undefined,
     priority: numberOption(values.priority, 'priority'),
     status: values.status as KnowledgeInput['status'],
+    tier: (values.tier === 'hot' || values.tier === 'warm' || values.tier === 'fuzzy' || values.tier === 'deep')
+      ? values.tier as MemoryTier
+      : undefined,
+    topic: typeof values.topic === 'string' ? values.topic : undefined,
+    tags: Array.isArray(values.tag) ? values.tag as string[] : undefined,
     supersedes: values.supersedes as string[] | undefined,
     supersededBy: typeof values['superseded-by'] === 'string' ? values['superseded-by'] : undefined,
     promotedFrom: values['promoted-from'] as string[] | undefined,
@@ -287,6 +296,7 @@ async function handleKbDoctor(env: KnowledgeCliEnv): Promise<void> {
       ...(settings.maxTokens !== undefined ? { max_tokens: settings.maxTokens } : {}),
       ...(settings.topP !== undefined ? { top_p: settings.topP } : {}),
       ...(settings.timeoutMs !== undefined ? { timeout_ms: settings.timeoutMs } : {}),
+      ...(settings.batchCompare !== undefined ? { batch_compare: settings.batchCompare } : {}),
       ...(probe ? { probe } : {}),
     },
     hosts: inspectMemoryHooks(root).map(host => ({
@@ -444,9 +454,30 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
     });
     return print({ ...decision, design_task: task });
   }
+  if (values['batch-compare'] && values['no-batch-compare']) {
+    throw new InputError('Cannot specify both --batch-compare and --no-batch-compare');
+  }
+  const batchCompareOverride = values['no-batch-compare']
+    ? false
+    : values['batch-compare']
+      ? true
+      : undefined;
+  const harvestTimeoutMs = numberOption(values['timeout-ms'], 'timeout-ms');
+  if (harvestTimeoutMs !== undefined && (harvestTimeoutMs < 1_000 || harvestTimeoutMs > 3_600_000)) {
+    throw new InputError('timeout-ms must be an integer between 1000 and 3600000');
+  }
+  const effectiveModelClient = harvestTimeoutMs !== undefined
+    ? () => createModelClient(root, { timeoutMs: harvestTimeoutMs })
+    : modelClient;
+  const harvestOptions: HarvestOptions = {
+    ...(batchCompareOverride !== undefined ? { batchCompare: batchCompareOverride } : {}),
+    onProgress: event => {
+      process.stderr.write(`${formatHarvestProgress(event)}\n`);
+    },
+  };
   if (operation === 'pending') {
     if (writeScope !== 'project' || values['wiki-root'] !== undefined) throw new InputError('Pending closeouts belong to the source project Wiki');
-    const result = await drainNativeCloseouts(root, modelClient, true);
+    const result = await drainNativeCloseouts(root, effectiveModelClient, true, harvestOptions);
     if (result.errors.length) process.exitCode = 1;
     return print(result);
   }
@@ -458,16 +489,16 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
       if (values.project && values.project !== job.project) {
         throw new InputError('Frozen closeout uses project ID ' + job.project + '; use that ID or omit --project');
       }
-      return print(await processNativeCloseout(root, session, modelClient));
+      return print(await processNativeCloseout(root, session, effectiveModelClient, harvestOptions));
     }
   }
   const project = requireText(values.project, 'source project ID');
   if (operation === 'receipt') {
     const source = requireText(targets[0], 'receipt path or ID');
-    if (existsSync(source)) return print(await harvestCompletion(wiki, project, readJsonWithBom(source), modelClient));
+    if (existsSync(source)) return print(await harvestCompletion(wiki, project, readJsonWithBom(source), effectiveModelClient, undefined, harvestOptions));
     const saved = readSkillCompletions(wiki, project, source)[0];
     if (!saved) throw new InputError(`Standalone Skill completion receipt not found: ${source}`);
-    return print(await harvestCompletion(wiki, project, saved.receipt, modelClient));
+    return print(await harvestCompletion(wiki, project, saved.receipt, effectiveModelClient, undefined, harvestOptions));
   }
   if (operation === 'show') return print(readHarvest(wiki, project, requireText(targets[0], 'completion receipt ID')));
   if (operation === 'session') {
@@ -476,20 +507,20 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
     if (native) {
       const receipt = readNativeCloseoutJobs(root, session)[0]?.receipt ?? evolveSessionReceipt(native);
       if (values.receipt && values.receipt !== receipt.id) throw new InputError('Evolve Session receipt ID mismatch');
-      return print(await harvestCompletion(wiki, project, receipt, modelClient));
+      return print(await harvestCompletion(wiki, project, receipt, effectiveModelClient, undefined, harvestOptions));
     }
     const receipts = [...readCompletionReceipts(root, session, values.receipt as string | undefined)];
     if (receipts.length !== 1) {
       throw new InputError(`Expected one committed completion receipt for ${session}, found ${receipts.length}`);
     }
     const [{ receipt, directory }] = receipts;
-    return print(await harvestCompletion(wiki, project, receipt, modelClient, directory));
+    return print(await harvestCompletion(wiki, project, receipt, effectiveModelClient, directory, harvestOptions));
   }
   if (operation === 'conversation') {
     const hosts = values.host === undefined ? undefined : parseMemoryHosts(values.host as string);
     if (hosts && hosts.length > 1) throw new InputError('Choose one host for conversation closeout');
     const conversation = await readHostConversationMessages(root, requireText(targets[0], 'conversation session ID'), hosts?.[0]);
-    return print(await harvestConversation(wiki, project, conversation, modelClient));
+    return print(await harvestConversation(wiki, project, conversation, effectiveModelClient, harvestOptions));
   }
   if (operation === 'skill') {
     const transcript = typeof values.transcript === 'string' ? readJsonWithBom(values.transcript) : [];
@@ -508,7 +539,7 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
     });
     if (!('receipt' in recorded)) return print(recorded);
     if (values['record-only']) return print({ receipt: recorded.receipt.id });
-    return print({ receipt: recorded.receipt.id, ...await harvestCompletion(wiki, project, recorded.receipt, modelClient) });
+    return print({ receipt: recorded.receipt.id, ...await harvestCompletion(wiki, project, recorded.receipt, effectiveModelClient, undefined, harvestOptions) });
   }
   if (operation === 'scan') {
     const results: Awaited<ReturnType<typeof harvestCompletion>>[] = [];
@@ -520,7 +551,7 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
     }
     const sessionReceipts = hasHistoricalSessions ? readCompletionReceipts(sessionSource) : [];
     const consume = async (id: string, receipt: unknown, directory?: string) => {
-      try { results.push(await harvestCompletion(wiki, project, receipt, modelClient, directory)); }
+      try { results.push(await harvestCompletion(wiki, project, receipt, effectiveModelClient, directory, harvestOptions)); }
       catch (error) { errors.push({ receipt: id, error: error instanceof Error ? error.message : String(error) }); }
     };
     for (const { receipt, directory } of sessionReceipts) {
@@ -530,7 +561,7 @@ async function handleKbHarvestAndCandidates(env: KnowledgeCliEnv): Promise<void>
       const [job] = readNativeCloseoutJobs(sessionSource, session.id);
       const receipt = job?.receipt ?? evolveSessionReceipt(session);
       if (job && resolve(sessionSource) === root && writeScope === 'project' && values['wiki-root'] === undefined) {
-        try { results.push(await processNativeCloseout(root, session.id, modelClient)); }
+        try { results.push(await processNativeCloseout(root, session.id, effectiveModelClient, harvestOptions)); }
         catch (error) { errors.push({ receipt: receipt.id, error: error instanceof Error ? error.message : String(error) }); }
       } else await consume(receipt.id, receipt);
     }
@@ -548,6 +579,9 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
   if (!action) return false;
   if (['add', 'get', 'list', 'search', 'update', 'delete'].includes(action)) { await handleKbCrud(env); return true; }
   if (action === 'config') {
+    if (values['batch-compare'] && values['no-batch-compare']) {
+      throw new InputError('Cannot specify both --batch-compare and --no-batch-compare');
+    }
     print(await configureMemory(root, {
       scope: writeScope === 'global' ? 'user' : 'project',
       host: values.host as string | undefined,
@@ -558,6 +592,7 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
       maxTokens: numberOption(values['max-tokens'], 'max-tokens'),
       topP: floatOption(values['top-p'], 'top-p'),
       timeoutMs: numberOption(values['timeout-ms'], 'timeout-ms'),
+      batchCompare: values['no-batch-compare'] ? false : values['batch-compare'] ? true : undefined,
       clearModel: Boolean(values['clear-model']),
       yes: Boolean(values.yes),
     }));
@@ -669,6 +704,48 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
     print(report);
     return true;
   }
+  if (action === 'consolidate') {
+    const rawMode = typeof values.mode === 'string' ? values.mode : (values['no-llm'] ? 'extractive' : 'auto');
+    if (rawMode !== 'auto' && rawMode !== 'extractive' && rawMode !== 'llm') {
+      throw new InputError('consolidate --mode must be auto, extractive or llm');
+    }
+    const mode: ConsolidationMode = values['no-llm'] ? 'extractive' : rawMode;
+    const dryRun = Boolean(values['dry-run']);
+    const memory = env.openMemory(writeRoot, dryRun, writeScope === 'project');
+    const settings = memoryModelSettings(root);
+    const hasModel = Boolean(settings.baseUrl && settings.model);
+    const llm = mode === 'extractive' ? undefined : (mode === 'llm' || hasModel ? modelClient() : undefined);
+    const report = await consolidateMemories(memory, {
+      mode,
+      dryRun,
+      minClusterSize: numberOption(values['min-cluster'], 'min-cluster'),
+      maxFuzzyParents: numberOption(values['max-fuzzy-parents'], 'max-fuzzy-parents'),
+      forceFold: Boolean(values['force-fold']),
+      llm,
+      telemetryRoot: writeRoot,
+      scope: writeScope,
+    });
+    if (format === 'compact') { process.stdout.write(renderConsolidateCompact(report)); return true; }
+    print(report);
+    return true;
+  }
+  if (action === 'topics') {
+    const kb = openKnowledge(false);
+    const topics = kb.listTopics(scope);
+    if (format === 'compact') {
+      if (!topics.length) {
+        process.stdout.write('(no topics)\n');
+      } else {
+        const lines = topics.map(item =>
+          `- ${item.topic} (${item.scope}) | total=${item.total} (hot=${item.hot}, warm=${item.warm}, fuzzy=${item.fuzzy}, deep=${item.deep})${item.keywords.length ? ` | keywords: ${item.keywords.join(', ')}` : ''}`,
+        );
+        process.stdout.write(lines.join('\n') + '\n');
+      }
+      return true;
+    }
+    print({ scope, total: topics.length, topics });
+    return true;
+  }
   if (action === 'analytics') {
     const kb = openKnowledge(false);
     const report = computeKnowledgeAnalytics({
@@ -736,13 +813,16 @@ export async function handleKbCommand(env: KnowledgeCliEnv): Promise<boolean> {
       merged_into: [] as ReturnType<typeof getKnowledgeLineage>['merged_into'],
       promotes_to: [] as ReturnType<typeof getKnowledgeLineage>['promotes_to'],
       promoted_from: [] as ReturnType<typeof getKnowledgeLineage>['promoted_from'],
+      consolidates: [] as ReturnType<typeof getKnowledgeLineage>['consolidates'],
+      consolidated_into: [] as ReturnType<typeof getKnowledgeLineage>['consolidated_into'],
+      tier_promotions: [] as ReturnType<typeof getKnowledgeLineage>['tier_promotions'],
       conflicts: [] as ReturnType<typeof getKnowledgeLineage>['conflicts'],
     };
     const seenEdge = new Set<string>();
     const seenConf = new Set<string>();
     for (const tRoot of roots) {
       const part = getKnowledgeLineage(tRoot, targetId);
-      for (const key of ['supersedes', 'superseded_by', 'merges', 'merged_into', 'promotes_to', 'promoted_from'] as const) {
+      for (const key of ['supersedes', 'superseded_by', 'merges', 'merged_into', 'promotes_to', 'promoted_from', 'consolidates', 'consolidated_into', 'tier_promotions'] as const) {
         for (const edge of part[key]) {
           if (!seenEdge.has(`${key}:${edge.id}`)) {
             seenEdge.add(`${key}:${edge.id}`);
